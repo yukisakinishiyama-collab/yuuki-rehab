@@ -66,11 +66,46 @@ export function isOwnerLineUser(userId: string | undefined): boolean {
   return Boolean(owner && userId && userId === owner)
 }
 
-export async function notifyOwner(messages: OwnerMessage[]): Promise<NotifyResult> {
+/**
+ * 院長へお知らせを送る。
+ *
+ * 2026-11-30（院長の依頼。DECISIONS.md）：公式LINE の無料の通数（月200通）は、予約の確定・前日のお知らせに使いたいので、
+ * - 文だけのお知らせ（ボタンの無いもの）は、メールの設定があればメールへ（通数を使わない）
+ * - ボタンのあるお知らせ（承認のお願いなど）は、今までどおり LINE へ。ただし残りが少ないときは送らず、
+ *   メールの設定があれば文だけメールへ回す（院内アプリの画面から操作できる）
+ * forceLine を true にすると、メールの設定があっても LINE へ送る。
+ */
+export async function notifyOwner(messages: OwnerMessage[], options: { forceLine?: boolean } = {}): Promise<NotifyResult> {
   const token = process.env.LINE_CHANNEL_ACCESS_TOKEN
   const to = process.env.RESERVATION_NOTIFY_LINE_USER_ID
   if (process.env.MARKETING_MODE === 'mock') return { delivered: false, reason: 'モックモードのため送信していません' }
-  if (!token || !to) return { delivered: false, reason: '院長のLINE宛先またはトークンが未設定です' }
+
+  const texts = messages.filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+  const hasButtons = messages.some((m) => typeof m !== 'string')
+  const { ownerEmailConfigured, sendOwnerEmail } = await import('./owner-email')
+  const byEmail = async (note?: string): Promise<NotifyResult> => {
+    const body = [...texts.map((t) => t.trim()), ...(note ? [note] : [])].join('\n\n')
+    const r = await sendOwnerEmail(body)
+    return r.delivered ? { delivered: true } : { delivered: false, reason: `メールで送れませんでした（${r.reason ?? '理由不明'}）` }
+  }
+
+  // 文だけのお知らせは、メールの設定があればメールで（公式LINE の通数を使わない）
+  if (!options.forceLine && !hasButtons && texts.length > 0 && ownerEmailConfigured()) return byEmail()
+
+  if (!token || !to) {
+    if (ownerEmailConfigured() && texts.length > 0) return byEmail()
+    return { delivered: false, reason: '院長のLINE宛先またはトークンが未設定です' }
+  }
+
+  // 残りの通数を確かめる（予約の確定・前日のお知らせのために残す）
+  const { canSendLine, noteLineSent } = await import('./line-budget-server')
+  const budget = await canSendLine('owner')
+  if (!budget.allow) {
+    if (ownerEmailConfigured() && texts.length > 0) {
+      return byEmail(hasButtons ? '（公式LINE の通数が少ないため、メールでお送りしています。ボタンは院内アプリの画面からお使いください）' : undefined)
+    }
+    return { delivered: false, reason: budget.reason ?? '公式LINE の通数が足りません' }
+  }
 
   const payload = messages
     .filter((m) => (typeof m === 'string' ? m.trim().length > 0 : true))
@@ -90,6 +125,7 @@ export async function notifyOwner(messages: OwnerMessage[]): Promise<NotifyResul
       const data = (await res.json().catch(() => ({}))) as { message?: string }
       return { delivered: false, reason: data.message ?? `HTTP ${res.status}` }
     }
+    await noteLineSent().catch(() => undefined)
     return { delivered: true }
   } catch (error) {
     return { delivered: false, reason: error instanceof Error ? error.message : '不明なエラー' }

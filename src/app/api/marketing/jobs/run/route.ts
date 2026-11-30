@@ -8,6 +8,7 @@
  * - 自動投稿（autopilot）のジョブが手動対応になったら、本文と「投稿した」ボタンを院長のLINEへ送る
  * - LINE連携の方への前日のお知らせ（日本時間10〜20時。明日の予約の控えの分。送り済みはすぐ終わる）
  * - 見張り：10時を過ぎても、予約システムの毎朝の依頼（前日のお知らせ）が届いていなければ、院長のLINEへ1日1回（2026-11-25）
+ * - 見張り：公式LINE の月の通数が8割をこえたら、その月に1回だけ院長へ（2026-11-30。line-budget-server.ts）
  * - YouTube・TikTok の動画：Buffer に渡した投稿が出たかを確かめる／前日に見本と「承認して投稿」ボタンを院長のLINEへ
  * - Google の投稿：Google の審査で拒否されていないかを確かめ、拒否なら「公開失敗」にして院長のLINEへ（gbp-posts-server.ts）
  * - 今日の空き（毎日 8:00・13:00 など）：その日の投稿ジョブを作る（daily-openings-server.ts）。
@@ -173,7 +174,23 @@ async function run() {
     console.error('AI動画の処理に失敗:', error instanceof Error ? error.message : error)
   }
 
-  return { ok: true, processed: results.length, results, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, reminderHeartbeat, buffer, google, approvals, aiVideos }
+  // 公式LINE の通数の見張り（8割をこえたら、その月に1回だけ院長へ。2026-11-30 院長の依頼。DECISIONS.md）
+  let lineQuota: unknown = null
+  try {
+    const { takeLineQuotaWarning } = await import('@/lib/marketing/line-budget-server')
+    const text = await takeLineQuotaWarning()
+    if (text) {
+      const { notifyOwner } = await import('@/lib/marketing/owner-notify')
+      const r = await notifyOwner([text])
+      lineQuota = { warned: true, delivered: r.delivered, reason: r.reason }
+    } else {
+      lineQuota = { warned: false }
+    }
+  } catch (error) {
+    console.error('公式LINE の通数の見張りに失敗:', error instanceof Error ? error.message : error)
+  }
+
+  return { ok: true, processed: results.length, results, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, reminderHeartbeat, lineQuota, buffer, google, approvals, aiVideos }
 }
 
 export async function GET(request: NextRequest) {

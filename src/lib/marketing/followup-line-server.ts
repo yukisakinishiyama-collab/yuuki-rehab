@@ -44,8 +44,8 @@ const LOG_KEY = 'keiei:followup-log'
 interface FollowupLog {
   /** カルテの ID → 送った日（YYYY-MM-DD。新しい順・5件まで） */
   sent: Record<string, string[]>
-  /** 最近の送信（新しい順・200件まで。お名前と日時だけ） */
-  recent: Array<{ at: string; name: string; ok: boolean; error?: string }>
+  /** 最近の送信（新しい順・200件まで。お名前と日時だけ。via: 'chat'＝チャット画面から人が送った分＝通数を使わない） */
+  recent: Array<{ at: string; name: string; ok: boolean; error?: string; via?: 'line' | 'chat' }>
 }
 
 export async function getFollowupLog(): Promise<FollowupLog> {
@@ -211,9 +211,17 @@ export async function sendFollowups(people: FollowupPerson[], template: string, 
   const resolved = await resolvePeople(people, now)
   const log = await getFollowupLog()
   let left = FOLLOWUP_MAX_PER_DAY - sentTodayCount(log, today)
+  // 公式LINE の残りの通数（予約の確定・前日のお知らせのために残す。2026-11-30。lib/line-budget.ts）
+  const { canSendLine, noteLineSent } = await import('./line-budget-server')
+  const budget = await canSendLine('followup', now)
   const result: FollowupSendResult = { sent: 0, skipped: 0, failed: 0, results: [] }
   const seen = new Set<string>()
   for (const r of resolved) {
+    if (!budget.allow) {
+      result.skipped += 1
+      result.results.push({ ...publicCheck(r), ok: false, error: `${budget.reason ?? '公式LINE の通数が足りません'}（チャット画面からなら、通数を使わずにお送りできます）` })
+      continue
+    }
     if (!r.sendable || !r.userId || seen.has(r.userId)) {
       // 同じ LINE（ご家族で1つの LINE）へは、1回の承認で1通だけ
       result.skipped += 1
@@ -231,8 +239,9 @@ export async function sendFollowups(people: FollowupPerson[], template: string, 
     const sentResult = await push(r.userId, followupText(template, name), FOLLOWUP_QUICK_REPLY)
     if (sentResult.ok) await noteLinePush(r.userId, 'followup')
     const at = new Date().toISOString()
-    log.recent.unshift({ at, name, ok: sentResult.ok, ...(sentResult.error ? { error: sentResult.error.slice(0, 120) } : {}) })
+    log.recent.unshift({ at, name, ok: sentResult.ok, via: 'line', ...(sentResult.error ? { error: sentResult.error.slice(0, 120) } : {}) })
     if (sentResult.ok) {
+      await noteLineSent().catch(() => undefined)
       left -= 1
       result.sent += 1
       log.sent[r.patientId] = [today, ...(log.sent[r.patientId] ?? [])].slice(0, 5)
@@ -247,6 +256,60 @@ export async function sendFollowups(people: FollowupPerson[], template: string, 
   await kvSet(LOG_KEY, log)
   await recordAudit({ role: 'admin', action: 'ご来院が空いている方へ LINE', target: `${result.sent}人に送信`, detail: `選んだ ${people.length}人・送らなかった ${result.skipped}人・失敗 ${result.failed}人` })
   return result
+}
+
+/**
+ * 公式LINE の「チャット」画面を開くアドレス（通数を使わずに人が送るため。2026-11-30）。
+ * 送ってよい方（LINE 連携・配信停止でない・これからの予約が無い…）でなければ null。
+ */
+export async function followupChatUrl(patientId: string, now = new Date()): Promise<{ url: string } | { error: string }> {
+  // お名前はクラウドのカルテのものを使う（画面から送らない＝LINE の宛先もお名前も URL に出さない）
+  const { kartes } = await cloudData()
+  const karte = kartes.find((k) => String(k.id ?? '') === String(patientId ?? ''))
+  if (!karte) return { error: 'クラウドのカルテに、この方が見つかりませんでした' }
+  const [resolved] = await resolvePeople([{ patientId: String(karte.id), name: String(karte.name ?? '') }], now)
+  if (!resolved) return { error: 'この方は見つかりませんでした' }
+  if (!resolved.userId) {
+    const { FOLLOWUP_BLOCK_TEXT } = await import('@/lib/followup-line')
+    return { error: resolved.block ? FOLLOWUP_BLOCK_TEXT[resolved.block] : 'この方へは送れません' }
+  }
+  const { chatUrlFor } = await import('./line-chat-link-server')
+  return { url: await chatUrlFor(resolved.userId) }
+}
+
+/**
+ * チャット画面から人が送った分を記録する（送信はしない。通数も使わない。2026-11-30）。
+ * 60日に1回の決まり・最近のご連絡の一覧は、LINE で送ったときと同じように残す。
+ */
+export async function recordFollowupChatSent(people: FollowupPerson[], now = new Date()): Promise<{ recorded: number; skipped: number }> {
+  if (people.length === 0) throw new Error('記録する方が選ばれていません')
+  if (people.length > FOLLOWUP_MAX_PER_SEND) throw new Error(`1回に記録できるのは${FOLLOWUP_MAX_PER_SEND}人までです`)
+  const today = jstDate(now)
+  const resolved = await resolvePeople(people, now)
+  const log = await getFollowupLog()
+  let recorded = 0
+  let skipped = 0
+  for (const r of resolved) {
+    // 送ってよい方でなければ記録しない（カルテがちがう・配信停止など）
+    if (!r.sendable) {
+      skipped += 1
+      continue
+    }
+    const name = r.linkName ?? people.find((p) => p.patientId === r.patientId)?.name ?? ''
+    log.recent.unshift({ at: new Date().toISOString(), name, ok: true, via: 'chat' })
+    log.sent[r.patientId] = [today, ...(log.sent[r.patientId] ?? [])].slice(0, 5)
+    recorded += 1
+  }
+  log.recent = log.recent.slice(0, 200)
+  await kvSet(LOG_KEY, log)
+  if (recorded > 0) await recordRun({ automation: 'followup', result: 'sent', note: 'ご来院が空いている方へのご連絡（チャットから。通数を使っていません）' })
+  await recordAudit({
+    role: 'admin',
+    action: 'ご来院が空いている方へ チャット',
+    target: `${recorded}人を記録`,
+    detail: `選んだ ${people.length}人・記録しなかった ${skipped}人（通数は使っていません）`,
+  })
+  return { recorded, skipped }
 }
 
 /** 院長の LINE へ見本を送る（文の確認用。患者さんには送らない） */

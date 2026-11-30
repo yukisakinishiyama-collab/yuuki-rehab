@@ -7,13 +7,17 @@
  * この画面は「ご来院が空いている方」を出し、選んだ方を院長の LINE へ「承認のお願い」として送る。LINE のボタンで承認すると送られる。
  * 毎週（月曜の朝）、候補を自動で院長の LINE へ送ることもできる（この画面でオン・オフ）。
  *
+ * 2026-11-30 院長「無料の通数を使わずにチャットで使えるように」：公式LINE の「チャット」画面から人が送る分は、月の通数に数えない。
+ * そこで、選んだ方ごとに「文をコピー」「チャットを開く」を出し、送ったら「チャットで送った」を押して記録する（通数ゼロ）。
+ * 院長の LINE で承認して送るやり方（通数を使う）も、今までどおり残してある。
+ *
  * - 一覧は、この端末のカルテ（SOAP・来院記録・NOAH の最終来院）に、予約の表の過去60日の分と、来院予定の「来院した」を足して作る
  * - 送ってよいか（LINE 連携・配信停止・これからの予約や来院予定・前に送った日）は、サーバーが確かめる（/api/marketing/line/followup）
  * - 決まりは lib/followup-line.ts、サーバーは lib/marketing/followup-line-server.ts
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { Phone, Send } from 'lucide-react'
+import { Check, Copy, ExternalLink, Phone, Send } from 'lucide-react'
 import { FOLLOWUP_REQUEST_HOURS, FOLLOWUP_REQUEST_MAX } from '@/lib/followup-approval'
 import { useMarketingRole } from '@/lib/marketing/use-role'
 import { getAttendanceRecords, getPatients, getSOAPNotes, getVisitPlans, initPatientStore } from '@/lib/patient-store'
@@ -49,6 +53,12 @@ interface Settings {
   minDays: number
   template: string
 }
+/** 今月の公式LINE の通数（チャットから送れば使わない） */
+interface Budget {
+  limit: number | null
+  used: number | null
+  remaining: number | null
+}
 
 const jstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)
 const md = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`
@@ -65,7 +75,10 @@ export default function FollowupLinePage() {
   const [checkError, setCheckError] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [template, setTemplate] = useState(DEFAULT_FOLLOWUP_TEMPLATE)
-  const [recent, setRecent] = useState<Array<{ at: string; name: string; ok: boolean; error?: string }>>([])
+  const [recent, setRecent] = useState<Array<{ at: string; name: string; ok: boolean; error?: string; via?: 'line' | 'chat' }>>([])
+  const [budget, setBudget] = useState<Budget | null>(null)
+  const [copied, setCopied] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
@@ -77,9 +90,10 @@ export default function FollowupLinePage() {
   const loadSettings = useCallback(() => {
     fetch('/api/marketing/line/followup', { cache: 'no-store' })
       .then((r) => r.json())
-      .then((d: { ok?: boolean; recent?: typeof recent; settings?: Settings }) => {
+      .then((d: { ok?: boolean; recent?: typeof recent; settings?: Settings; budget?: Budget }) => {
         if (!d.ok) return
         setRecent(d.recent ?? [])
+        setBudget(d.budget ?? null)
         // 保存してある設定（日数・文・毎週のお願い）を、最初の1回だけ画面に入れる
         if (d.settings) {
           setSaved(d.settings)
@@ -179,7 +193,7 @@ export default function FollowupLinePage() {
     return () => {
       alive = false
     }
-  }, [base, candidates])
+  }, [base, candidates, reloadKey])
 
   const sendable = useMemo(() => candidates.filter((c) => checks?.get(c.patientId)?.sendable), [candidates, checks])
   const blocked = useMemo(() => candidates.filter((c) => checks && !checks.get(c.patientId)?.sendable), [candidates, checks])
@@ -232,6 +246,38 @@ export default function FollowupLinePage() {
     }
   }
 
+  /** その方に届く文を、そのままコピーする（チャット画面に貼って送る） */
+  async function copyFor(c: FollowupCandidate) {
+    setMessage(null)
+    try {
+      await navigator.clipboard.writeText(followupText(template, c.name))
+      setCopied(c.patientId)
+      window.setTimeout(() => setCopied(''), 2500)
+    } catch {
+      setMessage({ tone: 'error', text: 'コピーできませんでした。下の「届く文の見本」を選んでコピーしてください。' })
+    }
+  }
+
+  // チャット画面から送った方を記録する（患者さんへは送らない＝通数を使わない）
+  async function chatSent() {
+    setMessage(null)
+    setBusy('記録しています…')
+    try {
+      const data = (await post({ action: 'chat-sent', people: chosen.map((c) => ({ patientId: c.patientId, name: c.name })) })) as { recorded?: number; skipped?: number }
+      setPicked(new Set())
+      setReloadKey((k) => k + 1)
+      loadSettings()
+      setMessage({
+        tone: 'ok',
+        text: `チャットで送った方として ${data.recorded ?? chosen.length}人を記録しました（公式LINE の通数は使っていません）。${data.skipped ? `${data.skipped}人は記録していません。` : ''}`,
+      })
+    } catch (e) {
+      setMessage({ tone: 'error', text: e instanceof Error ? e.message : '記録できませんでした' })
+    } finally {
+      setBusy('')
+    }
+  }
+
   async function saveSettings() {
     setSettingsNote(null)
     try {
@@ -252,8 +298,15 @@ export default function FollowupLinePage() {
       <div>
         <h1 className="text-xl font-black text-slate-900">ご来院が空いている方へのご連絡（LINE）</h1>
         <p className="mt-1 text-sm text-slate-600">
-          患者さんへは、自動では送りません。下の一覧から送る方を選ぶと、院長の LINE に「承認のお願い」が届きます。LINE のボタンで承認した方にだけ、公式LINE でご様子うかがいの文が届きます。
+          患者さんへは、自動では送りません。送り方は2つあります。<strong>公式LINE の「チャット」画面から院長・スタッフが送る</strong>（月の通数を使いません）か、
+          <strong>院長の LINE で承認して自動で送る</strong>（1人につき通数を1通使います）かです。
         </p>
+        {budget && budget.limit !== null && (
+          <p className={cn('mt-2 rounded-lg px-3 py-2 text-sm font-bold', (budget.remaining ?? 0) <= 30 ? 'bg-amber-50 text-amber-900 ring-1 ring-amber-200' : 'bg-slate-50 text-slate-700')}>
+            今月の公式LINE：あと {budget.remaining}通（{budget.used} / {budget.limit}通）
+            {(budget.remaining ?? 0) <= 30 && '。予約の確定・前日のお知らせのために残すので、自動で送る分は止まります。チャットからお送りください。'}
+          </p>
+        )}
       </div>
 
       <section className={card}>
@@ -309,6 +362,30 @@ export default function FollowupLinePage() {
                             {check?.lastSentOn ? `・前のご連絡 ${md(check.lastSentOn)}` : ''}
                           </span>
                         </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            void copyFor(c)
+                          }}
+                          className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-bold text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50"
+                          aria-label={`${c.name}様に届く文をコピーする`}
+                        >
+                          {copied === c.patientId ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
+                          {copied === c.patientId ? 'コピーしました' : '文をコピー'}
+                        </button>
+                        <a
+                          href={`/api/marketing/line/followup/chat?patient=${encodeURIComponent(c.patientId)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-bold text-teal-700 ring-1 ring-teal-300 hover:bg-teal-50"
+                          aria-label={`${c.name}様とのチャットを開く`}
+                        >
+                          <ExternalLink className="h-4 w-4" aria-hidden />
+                          チャットを開く
+                        </a>
                         <Link href={`/patients/${c.patientId}`} className="shrink-0 rounded-md px-2 py-1 text-xs font-bold text-teal-700 hover:bg-teal-50" onClick={(e) => e.stopPropagation()}>
                           カルテ
                         </Link>
@@ -379,8 +456,30 @@ export default function FollowupLinePage() {
         </Button>
       </section>
 
+      <section className={card}>
+        <h2 className="font-bold text-slate-900">4. チャットで送る（公式LINE の通数を使いません）</h2>
+        <p className="mt-1 text-sm text-slate-700">
+          公式LINE の「チャット」画面から人が送るメッセージは、月の通数に数えません。上で選んだ方を、1人ずつこの順で送ってください。
+        </p>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+          <li>一覧の「文をコピー」を押す（その方のお名前が入った文がコピーされます）</li>
+          <li>となりの「チャットを開く」を押す（その方とのチャットが新しいタブで開きます）</li>
+          <li>貼り付けて送る</li>
+          <li>戻って、下の「チャットで送った方を記録する」を押す</li>
+        </ol>
+        <p className="mt-2 text-xs text-slate-500">
+          記録すると、同じ方に{FOLLOWUP_REPEAT_DAYS}日のうちもう一度ご連絡しない決まり・「最近のご連絡」の一覧に、LINE で送ったときと同じように残ります。患者さんへは、このボタンでは何も送りません。
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" className="h-11 font-bold" disabled={chosen.length === 0 || Boolean(busy)} onClick={chatSent}>
+            チャットで送った方を記録する（{chosen.length}人）
+          </Button>
+          {chosen.length === 0 && <span className="text-xs text-slate-500">上の一覧でチェックを入れた方が対象です</span>}
+        </div>
+      </section>
+
       <section className={cn(card, confirming && 'border-teal-600 ring-2 ring-teal-600/20')}>
-        <h2 className="font-bold text-slate-900">4. 院長の LINE で承認する</h2>
+        <h2 className="font-bold text-slate-900">5. 院長の LINE で承認して自動で送る（1人につき通数を1通使います）</h2>
         {!confirming ? (
           <>
             <p className="mt-1 text-sm text-slate-700">選んだ方 {chosen.length}人{overLimit ? `（1回のお願いは${FOLLOWUP_REQUEST_MAX}人までです。減らしてください）` : ''}</p>
@@ -445,6 +544,7 @@ export default function FollowupLinePage() {
                 <span className="text-slate-800">{r.name} 様</span>
                 <span className={cn('text-xs', r.ok ? 'text-slate-500' : 'font-bold text-red-700')}>
                   {new Date(r.at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  {r.ok && r.via === 'chat' ? '・チャット（通数なし）' : ''}
                   {r.ok ? '' : `・送れず${r.error ? `（${r.error}）` : ''}`}
                 </span>
               </li>
