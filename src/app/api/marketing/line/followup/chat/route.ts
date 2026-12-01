@@ -1,12 +1,14 @@
 /**
- * 公式LINE の「チャット」画面を、その方のトークで開く（院長のみ）
+ * 公式LINE の「チャット」一覧を開く（院長のみ）
  *
  * 2026-11-30 院長「この仕組みを無料の通数を使わずにチャットで使えるようにできますか？」。DECISIONS.md。
- * チャットから人が送るメッセージは月の通数に数えないので、画面の「チャットを開く」はここへ来て、
- * サーバーがその方の LINE を探して転送する。LINE の宛先（ID）は画面に返さない（URL にも出さない）。
+ * チャットから人が送るメッセージは月の通数に数えない。
  *
- * GET /api/marketing/line/followup/chat?patient=<カルテのID>
- *  → 送ってよい方なら、チャット画面へ転送。送れない方・探せない方は、その理由を短い画面で出す
+ * 2026-12-01：チャット画面の ID は Messaging API の ID と別物で、その方のトークを直接開くリンクは作れない。
+ * そこで、この入口はそのアカウントの**チャット一覧**へ転送する。画面側で「LINE の表示名」をコピーしてあるので、
+ * 一覧の検索欄に貼れば、その方のトークが開く。
+ *
+ * GET /api/marketing/line/followup/chat → チャット一覧へ転送
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/marketing/auth'
@@ -26,9 +28,7 @@ const page = (message: string, status: number) =>
 export async function GET(request: NextRequest) {
   const denied = requireAdmin(request)
   if (denied) return denied
-  const patientId = (request.nextUrl.searchParams.get('patient') ?? '').slice(0, 80)
-  if (!patientId) return page('どの方かが分かりませんでした。', 400)
-  const r = await followupChatUrl(patientId)
+  const r = await followupChatUrl()
   if ('error' in r) return page(r.error, 400)
   return NextResponse.redirect(r.url, { status: 302, headers: { 'Cache-Control': 'no-store' } })
 }

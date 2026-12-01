@@ -258,6 +258,19 @@ export default function FollowupLinePage() {
     }
   }
 
+  /** その方の「LINE の表示名」をコピーする（チャット一覧の検索欄に貼ると、その方のトークが開きます） */
+  async function copyLineName(patientId: string) {
+    const lineName = checks?.get(patientId)?.lineName
+    if (!lineName) return
+    try {
+      await navigator.clipboard.writeText(lineName)
+      setCopied(`line:${patientId}`)
+      window.setTimeout(() => setCopied(''), 4000)
+    } catch {
+      /* コピーできなくても、表示名は画面に出ています */
+    }
+  }
+
   // チャット画面から送った方を記録する（患者さんへは送らない＝通数を使わない）
   async function chatSent() {
     setMessage(null)
@@ -361,6 +374,9 @@ export default function FollowupLinePage() {
                             最後のご来院 {md(c.lastVisit)}（{c.days}日前）・来院 {c.visits}回
                             {check?.lastSentOn ? `・前のご連絡 ${md(check.lastSentOn)}` : ''}
                           </span>
+                          <span className="block text-xs text-slate-500">
+                            {check?.lineName ? <>LINE の表示名：<span className="font-bold text-slate-700">{check.lineName}</span></> : 'LINE の表示名：取れませんでした（チャットの一覧でお探しください）'}
+                          </span>
                         </span>
                         <button
                           type="button"
@@ -376,15 +392,19 @@ export default function FollowupLinePage() {
                           {copied === c.patientId ? 'コピーしました' : '文をコピー'}
                         </button>
                         <a
-                          href={`/api/marketing/line/followup/chat?patient=${encodeURIComponent(c.patientId)}`}
+                          href="/api/marketing/line/followup/chat"
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            // 表示名をコピーしてから一覧を開く（一覧の検索欄に貼ると、その方のトークが出ます）
+                            void copyLineName(c.patientId)
+                          }}
                           className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-bold text-teal-700 ring-1 ring-teal-300 hover:bg-teal-50"
-                          aria-label={`${c.name}様とのチャットを開く`}
+                          aria-label={`${c.name}様の LINE の表示名をコピーして、チャットの一覧を開く`}
                         >
                           <ExternalLink className="h-4 w-4" aria-hidden />
-                          チャットを開く
+                          {copied === `line:${c.patientId}` ? '表示名をコピーしました' : 'チャットを開く（表示名をコピー）'}
                         </a>
                         <Link href={`/patients/${c.patientId}`} className="shrink-0 rounded-md px-2 py-1 text-xs font-bold text-teal-700 hover:bg-teal-50" onClick={(e) => e.stopPropagation()}>
                           カルテ
@@ -462,11 +482,15 @@ export default function FollowupLinePage() {
           公式LINE の「チャット」画面から人が送るメッセージは、月の通数に数えません。上で選んだ方を、1人ずつこの順で送ってください。
         </p>
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">
-          <li>一覧の「文をコピー」を押す（その方のお名前が入った文がコピーされます）</li>
-          <li>となりの「チャットを開く」を押す（その方とのチャットが新しいタブで開きます）</li>
-          <li>貼り付けて送る</li>
+          <li>一覧の「チャットを開く（表示名をコピー）」を押す（チャットの一覧が新しいタブで開き、その方の「LINE の表示名」がコピーされます）</li>
+          <li>チャットの一覧の検索欄に貼り付けて、その方のトークを開く</li>
+          <li>院内アプリに戻って「文をコピー」を押し、トークに貼り付けて送る</li>
           <li>戻って、下の「チャットで送った方を記録する」を押す</li>
         </ol>
+        <p className="mt-2 text-xs text-slate-500">
+          LINE の表示名は、カルテのお名前とちがうこと（ニックネームなど）が多いので、お名前では探せません。そのため表示名をコピーします。
+          チャットのトークを直接開くリンクは、LINE の作りの都合で作れません（チャット画面の ID は、アプリが持つ ID と別物のため）。
+        </p>
         <p className="mt-2 text-xs text-slate-500">
           記録すると、同じ方に{FOLLOWUP_REPEAT_DAYS}日のうちもう一度ご連絡しない決まり・「最近のご連絡」の一覧に、LINE で送ったときと同じように残ります。患者さんへは、このボタンでは何も送りません。
         </p>

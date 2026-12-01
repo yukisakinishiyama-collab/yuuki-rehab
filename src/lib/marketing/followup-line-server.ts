@@ -104,10 +104,12 @@ interface Resolved extends FollowupCheck {
   /** 送るときだけ使う（外へは返さない） */
   userId?: string
   linkName?: string
+  /** 表示名を覚えておく印（LINE の宛先そのものではない） */
+  linkKey?: string
 }
 
 /** 1人ずつ、送ってよいかを確かめる（送らない）。お名前・宛先は返さない */
-async function resolvePeople(people: FollowupPerson[], now: Date): Promise<Resolved[]> {
+async function resolvePeople(people: FollowupPerson[], now: Date, withLineNames = false): Promise<Resolved[]> {
   const today = jstDate(now)
   const secret = process.env.RESERVATION_NOTIFY_SECRET ?? ''
   const [{ kartes, plans }, links, log, upcoming] = await Promise.all([cloudData(), listLineLinks(), getFollowupLog(), fetchUpcomingReservations(now)])
@@ -168,22 +170,34 @@ async function resolvePeople(people: FollowupPerson[], now: Date): Promise<Resol
       out.push(block('recently_sent', lastSentOn, lastSentOn))
       continue
     }
-    out.push({ patientId, sendable: true, ...(lastSentOn ? { lastSentOn } : {}), userId, linkName: link.name })
+    out.push({ patientId, sendable: true, ...(lastSentOn ? { lastSentOn } : {}), userId, linkName: link.name, linkKey: link.key })
+  }
+  // 「LINE の表示名」は、送れる方の分だけ取る（通数は使わない。2026-12-01）
+  if (withLineNames) {
+    const { lineDisplayName } = await import('./line-chat-link-server')
+    await Promise.all(
+      out
+        .filter((r) => r.sendable && r.userId && r.linkKey)
+        .map(async (r) => {
+          r.lineName = (await lineDisplayName(r.userId as string, r.linkKey as string, now).catch(() => null)) ?? undefined
+        }),
+    )
   }
   return out
 }
 
-const publicCheck = ({ patientId, sendable, block, detail, lastSentOn }: Resolved): FollowupCheck => ({
+const publicCheck = ({ patientId, sendable, block, detail, lastSentOn, lineName }: Resolved): FollowupCheck => ({
   patientId,
   sendable,
   ...(block ? { block } : {}),
   ...(detail ? { detail } : {}),
   ...(lastSentOn ? { lastSentOn } : {}),
+  ...(lineName ? { lineName } : {}),
 })
 
 /** 画面の一覧の方を、送ってよいか確かめる（送らない） */
 export async function checkFollowupPeople(people: FollowupPerson[], now = new Date()): Promise<FollowupCheck[]> {
-  return (await resolvePeople(people.slice(0, 300), now)).map(publicCheck)
+  return (await resolvePeople(people.slice(0, 300), now, true)).map(publicCheck)
 }
 
 /** 今日送った数（1日の上限のため） */
@@ -259,22 +273,14 @@ export async function sendFollowups(people: FollowupPerson[], template: string, 
 }
 
 /**
- * 公式LINE の「チャット」画面を開くアドレス（通数を使わずに人が送るため。2026-11-30）。
- * 送ってよい方（LINE 連携・配信停止でない・これからの予約が無い…）でなければ null。
+ * 公式LINE の「チャット」一覧を開くアドレス（通数を使わずに人が送るため）。
+ *
+ * 2026-12-01：チャット画面の ID は Messaging API の ID と別物で、その方のトークを直接開くリンクは作れない
+ * （line-chat-link-server.ts）。そこで一覧を開き、画面でコピーした「LINE の表示名」を検索欄に貼ってもらう。
  */
-export async function followupChatUrl(patientId: string, now = new Date()): Promise<{ url: string } | { error: string }> {
-  // お名前はクラウドのカルテのものを使う（画面から送らない＝LINE の宛先もお名前も URL に出さない）
-  const { kartes } = await cloudData()
-  const karte = kartes.find((k) => String(k.id ?? '') === String(patientId ?? ''))
-  if (!karte) return { error: 'クラウドのカルテに、この方が見つかりませんでした' }
-  const [resolved] = await resolvePeople([{ patientId: String(karte.id), name: String(karte.name ?? '') }], now)
-  if (!resolved) return { error: 'この方は見つかりませんでした' }
-  if (!resolved.userId) {
-    const { FOLLOWUP_BLOCK_TEXT } = await import('@/lib/followup-line')
-    return { error: resolved.block ? FOLLOWUP_BLOCK_TEXT[resolved.block] : 'この方へは送れません' }
-  }
-  const { chatUrlFor } = await import('./line-chat-link-server')
-  return { url: await chatUrlFor(resolved.userId) }
+export async function followupChatUrl(): Promise<{ url: string } | { error: string }> {
+  const { chatListUrl } = await import('./line-chat-link-server')
+  return { url: await chatListUrl() }
 }
 
 /**
