@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { createJob, listJobs } from '@/lib/marketing/jobs-store-server'
 import { CHANNEL_LABELS, type Channel } from '@/lib/marketing/types'
 import { requireAdmin } from '@/lib/marketing/auth'
+import { readRunBeat } from '@/lib/marketing/run-beat-server'
 
 const CreateSchema = z.object({
   projectId: z.string().min(1),
@@ -15,7 +16,9 @@ const CreateSchema = z.object({
 })
 
 export async function GET() {
-  return NextResponse.json({ ok: true, jobs: await listJobs() })
+  // beat … 定期実行がいつ・どこから動いたか（時刻だけ。画面の「15分ごとの自動実行」の一言に使う。読めなくても一覧は返す）
+  const [jobs, beat] = await Promise.all([listJobs(), readRunBeat().catch(() => null)])
+  return NextResponse.json({ ok: true, jobs, beat })
 }
 
 export async function POST(request: NextRequest) {
