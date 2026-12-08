@@ -9,21 +9,30 @@
  * - admin(院長): 全操作。予約投稿の作成・ジョブ操作・動画削除など公開/承認/削除。
  * - staff(編集): 閲覧・下書き生成・動画登録/編集・LINE患者対応など日常業務。
  *   公開・承認・削除はできない。
+ * - reception(受付): 予約システムの予約管理画面だけ（/uketsuke）。カルテ・経営・集客の画面と、
+ *   その中身を返す API は開けない（2026-12-08 院長「受付を新たに雇用するので、予約管理画面のみで
+ *   カルテや他のサイトにはアクセスできないように」）。通す範囲は proxy.ts の RECEPTION_PATHS だけ。
  */
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { ROLE_HEADER, type MarketingRole } from './auth-shared'
 
 // 共有定数・型はクライアント安全な auth-shared に置き、ここから再エクスポートする
-export { ROLE_HEADER, ROLE_COOKIE, type MarketingRole } from './auth-shared'
+export { ROLE_HEADER, ROLE_COOKIE, RECEPTION_HOME, type MarketingRole } from './auth-shared'
 
 /**
  * Basic認証で一致したパスワードから役割を判定する。
  * どのパスワードにも一致しなければ null（＝未認証）。
+ *
+ * 受付（MARKETING_RECEPTION_PASSWORD）を先に見る：まちがって院長・スタッフと同じ文字を入れてしまったとき、
+ * 受付の人がカルテまで開けてしまうより、全員が「予約管理だけ」になるほうが安全で、すぐ気づける。
+ * 受付のパスワードは、院長・スタッフとは別の文字にする。
  */
 export function roleFromPassword(pass: string): MarketingRole | null {
   const admin = process.env.MARKETING_ADMIN_PASSWORD
   const staff = process.env.MARKETING_STAFF_PASSWORD
+  const reception = process.env.MARKETING_RECEPTION_PASSWORD
+  if (reception && pass === reception) return 'reception'
   if (admin && pass === admin) return 'admin'
   if (staff && pass === staff) return 'staff'
   return null

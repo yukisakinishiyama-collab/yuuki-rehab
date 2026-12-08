@@ -12,7 +12,7 @@
  *     - yuuki:visit-plans-watch { date } … この日を見ています（返事と、そのあとの変更を送る）
  *     - yuuki:visit-plan-add { date }    … 「＋ 入れる」が押された（院内アプリが入れる画面を出す）
  *     - yuuki:visit-plan-open { id }     … 来院予定が押された（来院した・来なかった・日にちを変える・取り消す）
- * 受け取るのは予約システムのページからだけ（YoyakuFrame の isReservationOrigin）。ここは形を確かめるだけ
+ * 受け取るのは予約システムのページからだけ（lib/yoyaku-preload.ts の isReservationOrigin）。ここは形を確かめるだけ
  */
 import { plansOn, type VisitPlan, type VisitPlanStatus } from '@/lib/visit-plans'
 

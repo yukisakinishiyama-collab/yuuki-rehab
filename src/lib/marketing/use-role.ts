@@ -16,7 +16,8 @@ function readRoleCookie(): MarketingRole {
     .split('; ')
     .find((row) => row.startsWith(`${ROLE_COOKIE}=`))
   const value = match?.split('=')[1]
-  return value === 'staff' ? 'staff' : 'admin'
+  // 受付（reception）は院内アプリの画面まで来られない（proxy が通さない）が、Cookie が残っていても院長あつかいにしない
+  return value === 'staff' || value === 'reception' ? value : 'admin'
 }
 
 const noSubscribe = () => () => {}

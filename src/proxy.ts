@@ -7,11 +7,14 @@
  * 権限（院長=管理者 / スタッフ=編集）:
  * - MARKETING_ADMIN_PASSWORD で入ると admin（全操作）
  * - MARKETING_STAFF_PASSWORD で入ると staff（閲覧・下書き・登録まで。公開/承認/削除は不可）
+ * - MARKETING_RECEPTION_PASSWORD で入ると reception（受付。予約管理画面だけ＝/uketsuke と、その画面を開くための
+ *   /api/yoyaku/admin-url だけを通す。ほかの画面は /uketsuke へ送り、ほかの API は 403。
+ *   2026-12-08 院長「受付を新たに雇用するので、予約管理画面のみでカルテや他のサイトにはアクセスできないように」）
  * - 判定した役割は権威的にヘッダー `x-marketing-role` へ注入する。クライアントが
  *   偽装して送ってきた同名ヘッダーは必ず破棄する。UI表示用に読み取り可能な
  *   Cookie `mk_role` も付与する。各ルートは auth.ts の requireAdmin で再検証する。
  *
- * 保護対象: 院内アプリの画面（/dashboard・/patients・/yoyaku・/marketing・/login）と、
+ * 保護対象: 院内アプリの画面（/dashboard・/patients・/yoyaku・/marketing・/login）、受付の画面（/uketsuke）と、
  *           院内アプリだけが使うAPI（/api/marketing・/api/sync・/api/yoyaku・/api/intake-analysis・
  *           /api/referral-generate・/api/line-link）。カルテ（患者さんの記録）を外から見られないようにする。
  *           /api/line-link は連携した患者さんの氏名・電話・生年月日を返すため必ず守る（2026-10-31 まで守られていなかった）。
@@ -31,7 +34,16 @@
  */
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
-import { ROLE_COOKIE, ROLE_HEADER, roleFromPassword, type MarketingRole } from '@/lib/marketing/auth'
+import { RECEPTION_HOME, ROLE_COOKIE, ROLE_HEADER, roleFromPassword, type MarketingRole } from '@/lib/marketing/auth'
+
+/**
+ * 受付（reception）のパスワードで通れるもの。ここに無い画面・API は、受付では開けない（下の receptionOnly）。
+ * - /uketsuke              … 受付の画面（予約システムの予約管理画面だけを出す）
+ * - /api/yoyaku/admin-url  … その画面を開くための署名つきのURL（予約システムの管理チケット）
+ * 足すときは、その通り道がカルテ（患者さんの記録）・売上・LINE の中身を返さないことを確かめてから。
+ * /api/sync（カルテ全部の控え）や /api/yoyaku/feed・/api/line-link は、受付には通さない。
+ */
+const RECEPTION_PATHS = [RECEPTION_HOME, '/api/yoyaku/admin-url']
 
 const PUBLIC_PATHS = [
   '/api/marketing/line/webhook',
@@ -61,6 +73,28 @@ function pass(request: NextRequest, role: MarketingRole) {
   return response
 }
 
+/** そのパスちょうど（か、その下）か。「/api/marketing/go」で「/api/marketing/goal…」まで通さないように */
+function isUnder(paths: string[], pathname: string): boolean {
+  return paths.some((path) => pathname === path || pathname.startsWith(`${path}/`))
+}
+
+/**
+ * 受付のパスワードで、受付に通していないものを開こうとしたときの返事。
+ * 画面（ブックマーク・予約画面からのカルテへのリンクなど）は、受付の画面へ送る（開いたアドレスの ?… は付けない）。
+ * API には 403 と短い文だけを返す（中身は何も返さない）。
+ */
+function receptionOnly(request: NextRequest) {
+  if (request.nextUrl.pathname.startsWith('/api/')) {
+    return NextResponse.json(
+      { error: '受付のログインでは使えません' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
+  const response = NextResponse.redirect(new URL(RECEPTION_HOME, request.url))
+  response.headers.set('Cache-Control', 'no-store')
+  return response
+}
+
 export function proxy(request: NextRequest) {
   const adminPassword = process.env.MARKETING_ADMIN_PASSWORD
   if (!adminPassword) {
@@ -68,8 +102,7 @@ export function proxy(request: NextRequest) {
   }
 
   const { pathname } = request.nextUrl
-  // そのパスちょうど（か、その下）だけを通す。「/api/marketing/go」で「/api/marketing/goal…」まで通さないように
-  if (PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))) {
+  if (isUnder(PUBLIC_PATHS, pathname)) {
     // 外から呼ばれる通り道では役割を決めないので、送られてきた役割ヘッダーは捨てる
     const requestHeaders = new Headers(request.headers)
     requestHeaders.delete(ROLE_HEADER)
@@ -87,6 +120,10 @@ export function proxy(request: NextRequest) {
     try {
       const [, pwd] = atob(header.slice(6)).split(':')
       const role = roleFromPassword(pwd)
+      // 受付は、決めたもの（RECEPTION_PATHS）だけ。カルテ・経営・集客と、その API は開けない
+      if (role === 'reception' && !isUnder(RECEPTION_PATHS, pathname)) {
+        return receptionOnly(request)
+      }
       if (role) {
         return pass(request, role)
       }
@@ -141,6 +178,8 @@ export const config = {
     '/patients/:path*',
     '/yoyaku/:path*',
     '/marketing/:path*',
+    // 受付の画面（予約管理だけ。受付・院長・スタッフのどのパスワードでも開ける）
+    '/uketsuke/:path*',
     '/login',
     '/api/marketing/:path*',
     '/api/sync/:path*',
