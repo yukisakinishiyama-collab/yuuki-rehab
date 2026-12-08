@@ -44,11 +44,13 @@
 | `INSTAGRAM_APP_ID` / `INSTAGRAM_APP_SECRET`（＋ハブの「Instagramとつなぐ」） | Instagram自動投稿 | 設定中（`INSTAGRAM-SETUP.md`。`INSTAGRAM_USER_ID` は設定済み） |
 | `GBP_CLIENT_ID` / `GBP_CLIENT_SECRET` / `GBP_REFRESH_TOKEN` / `GBP_LOCATION_NAME` | Google投稿の自動化 | API申請の承認後（`GOOGLE-BUSINESS-SETUP.md`） |
 
-定期実行（どちらも無料の範囲）:
+定期実行（どれも無料の範囲。2026-12-09 に15分ごとの実行を足した。DECISIONS.md）:
 
-- Vercel Cron（`vercel.json`）… `jobs/run` を日本時間 6〜21時に1時間ごと（Hobbyは1本のcronが1日1回までなので、時刻ごとに1本ずつ並べている。各回は±59分の幅で動く）。`autopilot/run` は日曜18時半・毎日12時・月曜8時
-- GitHub Actions（`.github/workflows/marketing-jobs.yml`）… 15分ごとの指定だが、実際は混雑で数時間おきになることがある（補助）
-- 投稿は予定時刻からおおむね1時間以内に出る
+- Vercel のスケジュール（`vercel.json` の `schedules`）… `jobs/run/due`（時刻のきた投稿だけを出す、軽い実行）を日本時間 6:00〜22:45 に15分ごと。始まりは15分までずれる（Hobby の決まり）。1か月に動かせるのは 5,000 回まで（いまは約2,100回）
+- Vercel Cron（`vercel.json` の `crons`）… `jobs/run`（見回り＝投稿に加えて、予定づくり・前日のお知らせ・見張りなど全部）を日本時間 6〜21時に1時間ごと（Hobbyは1本のcronが1日1回までなので、時刻ごとに1本ずつ並べている。各回は±59分の幅で動く）。`autopilot/run` は日曜18時半・毎日12時・月曜8時
+- GitHub Actions（`.github/workflows/marketing-jobs.yml`）… 15分ごとの指定だが、実際は1日2回ほどしか動かない（補助）
+- 投稿は予定時刻からおおむね30分以内に出る（15分ごとの実行が止まっているときは、見回りが出すので1時間ほど。動いているかは「投稿の予定と結果」の画面の上に出る）
+- 実行が重なっても、同じ投稿を出すのは片方だけ（`jobs-store-server.ts` の `claimJob`）
 
 ## LINEの通数の目安（無料プラン 月200通）
 
