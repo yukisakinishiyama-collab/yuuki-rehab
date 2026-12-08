@@ -51,7 +51,8 @@ async function run(request: NextRequest) {
   }
 
   // 時刻のきた投稿ジョブを出す（15分ごとの軽い実行 /api/marketing/jobs/run/due と同じ処理。重なっても、出すのは片方だけ）
-  const { results, manual, narrowed } = await runDueJobs()
+  // （見回りは、今までどおり全部のジョブを読んでから選ぶ。15分ごとの実行の取りこぼしの受け皿なので、読み方を別にしておく）
+  const { results, manual } = await runDueJobs(new Date(), { read: 'all' })
 
   // YouTube・TikTok の動画：Buffer に渡した投稿が出たかを確かめる。出せなかったものは手で投稿できるよう、LINEへ届ける
   let buffer: unknown = null
@@ -163,13 +164,14 @@ async function run(request: NextRequest) {
   const beat = await readRunBeat().catch(() => null)
 
   // 二重投稿の守り（条件つきの書きこみ）が、いまの保存先で効いているか。人が呼んだとき・GitHub Actions のときだけ確かめる（毎時の Cron では確かめない）
-  let claimSafe: boolean | null = null
+  // （15分ごとの実行が使う「しぼって読む」も、同じときに確かめる）
+  let storeCheck: { conditionalWrite: boolean; filteredList: boolean } | null = null
   if (by === 'external' || by === 'manual') {
-    const { kvConditionalWriteWorks } = await import('@/lib/marketing/kv-store-server')
-    claimSafe = await kvConditionalWriteWorks()
+    const { kvStoreSelfCheck } = await import('@/lib/marketing/kv-store-server')
+    storeCheck = await kvStoreSelfCheck()
   }
 
-  return { ok: true, mode: 'full' as const, by, processed: results.length, results, narrowed, claimSafe, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, reminderHeartbeat, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
+  return { ok: true, mode: 'full' as const, by, processed: results.length, results, storeCheck, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, reminderHeartbeat, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
 }
 
 export async function GET(request: NextRequest) {

@@ -149,19 +149,29 @@ export async function kvSetIfField(key: string, value: unknown, field: string, e
 }
 
 /**
- * 条件つきの書きこみ（kvSetIfField）が、いまの保存先で正しく働くか（合うときは書ける・合わないときは書けない）。
- * 定期実行の返事に出して、本番の保存先でも二重投稿の守りが効いていることを確かめられるようにする（2026-12-09）
+ * 条件つきの書きこみ（kvSetIfField）と、しぼって読む（kvListWhere）が、いまの保存先で正しく働くか。
+ * - conditionalWrite … 合うときは書ける・合わないときは書けない
+ * - filteredList     … 欄の値が合う行だけが返る（合う行を取りこぼさない・合わない行を返さない）
+ * 定期実行の返事に出して、本番の保存先でも二重投稿の守りと15分ごとの読み方が効いていることを確かめられるようにする（2026-12-09）
  */
-export async function kvConditionalWriteWorks(): Promise<boolean> {
+export async function kvStoreSelfCheck(): Promise<{ conditionalWrite: boolean; filteredList: boolean }> {
   const key = 'mkt:cas-probe'
+  const out = { conditionalWrite: false, filteredList: false }
   try {
     await kvSet(key, { state: 'a' })
     const first = await kvSetIfField(key, { state: 'b' }, 'state', 'a')
     const second = await kvSetIfField(key, { state: 'c' }, 'state', 'a')
-    return first && !second
+    out.conditionalWrite = first && !second
   } catch (error) {
     console.warn('[kv] 条件つきの書きこみの確かめに失敗:', error instanceof Error ? error.message : error)
-    return false
   }
+  try {
+    await kvSet(key, { state: 'b' })
+    const hit = await kvListWhere(key, 'state', 'b')
+    const miss = await kvListWhere(key, 'state', 'a')
+    out.filteredList = hit.length === 1 && hit[0].key === key && miss.length === 0
+  } catch (error) {
+    console.warn('[kv] しぼって読む問い合わせの確かめに失敗:', error instanceof Error ? error.message : error)
+  }
+  return out
 }
-

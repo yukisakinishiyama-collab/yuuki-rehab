@@ -138,20 +138,28 @@ export async function listPendingJobs(): Promise<{ jobs: PublishJob[]; narrowed:
   }
 }
 
-/** 実行対象（予定時刻を過ぎたpending、リトライ待ちはnextAttemptAtも過ぎたもの）と、しぼって読めたか */
+const isDue = (j: PublishJob, local: string, iso: string) =>
+  j.status === 'pending' && j.scheduledAt <= local && (!j.nextAttemptAt || j.nextAttemptAt <= iso)
+
+/**
+ * 実行対象（予定時刻を過ぎたpending、リトライ待ちはnextAttemptAtも過ぎたもの）と、しぼって読めたか。
+ * 15分ごとの軽い実行が使う（まだ出していないジョブだけを読む）
+ */
 export async function findDueJobs(now = new Date()): Promise<{ jobs: PublishJob[]; narrowed: boolean }> {
   const iso = now.toISOString()
   const local = toLocalIso(now)
   const { jobs, narrowed } = await listPendingJobs()
-  return {
-    jobs: jobs.filter((j) => j.status === 'pending' && j.scheduledAt <= local && (!j.nextAttemptAt || j.nextAttemptAt <= iso)),
-    narrowed,
-  }
+  return { jobs: jobs.filter((j) => isDue(j, local, iso)), narrowed }
 }
 
-/** 実行対象（予定時刻を過ぎたpending、リトライ待ちはnextAttemptAtも過ぎたもの） */
+/**
+ * 実行対象（予定時刻を過ぎたpending、リトライ待ちはnextAttemptAtも過ぎたもの）。全部のジョブを読んでから選ぶ、今までの読み方。
+ * 1時間ごとの見回りが使う（しぼる問い合わせに万一の取りこぼしがあっても、見回りは今までどおり拾う）
+ */
 export async function dueJobs(now = new Date()): Promise<PublishJob[]> {
-  return (await findDueJobs(now)).jobs
+  const iso = now.toISOString()
+  const local = toLocalIso(now)
+  return (await listJobs()).filter((j) => isDue(j, local, iso))
 }
 
 /**
@@ -159,19 +167,30 @@ export async function dueJobs(now = new Date()): Promise<PublishJob[]> {
  * - pending でないもの（ほかの実行が先に取った・もう出した・取り消した）は null
  * - 確かめるのと書くのを保存先が1回で行う（kvSetIfField）。定期実行が重なっても、同じ投稿を出すのは片方だけ
  *   （2026-12-09 まで：読んでから書いていて、しかも先に processing になっていたジョブをもう一度出しうる作りだった）
- * - 条件つきの書きこみが使えないときは、読んで pending と確かめてから書く（今までと同じ強さ）
+ * - 条件つきの書きこみが使えない・働いていないときは、読んで pending と確かめてから書く（今までと同じ強さ。投稿は止めない）
+ * - setIf … 条件つきの書きこみ（テストで、働かない保存先のふりをさせるために差しかえられる）
  */
-export async function claimJob(id: string): Promise<PublishJob | null> {
+export async function claimJob(id: string, setIf: typeof kvSetIfField = kvSetIfField): Promise<PublishJob | null> {
   const job = await kvGet<PublishJob>(KEY(id))
   if (!job || job.status !== 'pending') return null
   const next: PublishJob = { ...job, status: 'processing', updatedAt: new Date().toISOString() }
   try {
-    return (await kvSetIfField(KEY(id), next, 'status', 'pending')) ? next : null
+    if (await setIf(KEY(id), next, 'status', 'pending')) return next
   } catch (error) {
     console.warn('[jobs] 条件つきの書きこみが使えないので、読んでから書きます:', error instanceof Error ? error.message : error)
     await kvSet(KEY(id), next)
     return next
   }
+  // 書けなかった＝ほかの実行が先に取った、のはず。念のため読み直す：
+  // だれも触っていない（pending のまま・更新の時刻も同じ）のに書けなかったなら、条件つきの書きこみが働いていない。
+  // そのときは今までどおり書いて出す（守りが働かないせいで、投稿が1つも出なくなることを避ける）
+  const again = await kvGet<PublishJob>(KEY(id))
+  if (again && again.status === 'pending' && again.updatedAt === job.updatedAt) {
+    console.warn(`[jobs] 条件つきの書きこみが働いていないようです（${id}）。今までどおり書いて出します`)
+    await kvSet(KEY(id), next)
+    return next
+  }
+  return null
 }
 
 /** 試行結果を記録し、失敗時はexponential backoffで次回時刻を設定 */

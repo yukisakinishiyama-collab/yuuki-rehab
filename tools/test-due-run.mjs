@@ -87,8 +87,8 @@ try {
     await KV.kvDelete('job:c')
   })
 
-  await test('保存先：条件つきの書きこみが働いているかの確かめ（定期実行の返事に出す）', async () => {
-    assert.equal(await KV.kvConditionalWriteWorks(), true)
+  await test('保存先：条件つきの書きこみ・しぼって読むが働いているかの確かめ（定期実行の返事に出す）', async () => {
+    assert.deepEqual(await KV.kvStoreSelfCheck(), { conditionalWrite: true, filteredList: true })
     assert.deepEqual(await KV.kvGet('mkt:cas-probe'), { state: 'b' })
   })
 
@@ -102,6 +102,7 @@ try {
     const found = await J.findDueJobs()
     assert.equal(found.narrowed, true)
     assert.deepEqual(found.jobs.map((j) => j.id), [due.id])
+    // 見回りの読み方（全部を読んでから選ぶ）でも、同じものが選ばれる
     assert.deepEqual((await J.dueJobs()).map((j) => j.id), [due.id])
     assert.deepEqual((await J.listPendingJobs()).jobs.map((j) => j.id).sort(), [due.id, future.id, waiting.id].sort())
     for (const j of [due, future, done, waiting]) await J.deleteJob(j.id)
@@ -117,6 +118,31 @@ try {
     await J.deleteJob(job.id)
   })
 
+  await test('守りが働かない保存先でも、投稿は止めない（今までと同じ強さに戻るだけ）。ほんとうに先を越されたときは、取らない', async () => {
+    // 条件つきの書きこみが、いつも「書けなかった」と答える（働いていない）→ だれも触っていないなら、今までどおり書いて取る
+    const a = await make(-1)
+    const got = await J.claimJob(a.id, async () => false)
+    assert.ok(got)
+    assert.equal((await J.getJob(a.id)).status, 'processing')
+    // 条件つきの書きこみが失敗する（問い合わせが使えない）→ 今までどおり書いて取る
+    const b = await make(-1)
+    assert.ok(await J.claimJob(b.id, async () => { throw new Error('使えない') }))
+    assert.equal((await J.getJob(b.id)).status, 'processing')
+    // ほんとうに先を越された（書けなかった・読み直すと processing）→ 取らない
+    const c = await make(-1)
+    assert.equal(await J.claimJob(c.id, async () => { await J.claimJob(c.id); return false }), null)
+    // 先を越した実行が「まだ出さない」で pending に戻していた（更新の時刻が変わっている）→ 取らない
+    const d = await make(-1)
+    const raced = await J.claimJob(d.id, async () => {
+      await new Promise((r) => setTimeout(r, 5))
+      await J.updateJob(d.id, (j) => { j.nextAttemptAt = new Date(Date.now() + 600_000).toISOString() })
+      return false
+    })
+    assert.equal(raced, null)
+    assert.equal((await J.getJob(d.id)).status, 'pending')
+    for (const j of [a, b, c, d]) await J.deleteJob(j.id)
+  })
+
   await test('ほかの実行が先に取ったジョブ（processing）は、もう一度出さない（前は出しうる作りだった）', async () => {
     const job = await make(-1)
     // 見回りAが一覧を読んだあと、15分ごとの実行Bが先に取って出している最中 … という並び
@@ -129,6 +155,19 @@ try {
     assert.equal(after.status, 'processing')
     assert.equal(after.attempts.length, 0)
     await J.deleteJob(job.id)
+  })
+
+  await test('見回りの読み方（read: all）でも、出すのは時刻のきたものだけ・出るのは1回', async () => {
+    const due = await make(-2)
+    const future = await make(45)
+    const first = await runDueJobs(new Date(), { read: 'all' })
+    assert.deepEqual(first.results, [{ id: due.id, channel: 'x', outcome: 'published' }])
+    assert.equal(first.narrowed, false)
+    assert.deepEqual((await runDueJobs(new Date(), { read: 'all' })).results, [])
+    assert.deepEqual((await runDueJobs()).results, [])
+    assert.equal((await J.getJob(due.id)).attempts.length, 1)
+    await J.deleteJob(due.id)
+    await J.deleteJob(future.id)
   })
 
   await test('取り消したジョブ・出し終えたジョブも、取れない', async () => {
