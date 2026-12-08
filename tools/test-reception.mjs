@@ -2,7 +2,7 @@
 // （2026-12-08 院長「受付を新たに雇用するので、予約管理画面のみでカルテや他のサイトにはアクセスできないように」）
 // 実行: npx tsx tools/test-reception.mjs   （外には送らない。パスワードは、この確認のための にせもの）
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { NextRequest } from 'next/server'
 
 process.env.MARKETING_ADMIN_PASSWORD = 'test-admin-pass'
@@ -46,8 +46,8 @@ const APIS = [
   '/api/backup', '/api/upload', '/api/voice/transcribe', '/api/voice/organize', '/api/intake-analysis', '/api/referral-generate',
 ]
 
-await test('受付のパスワードで開けるのは、受付の画面と、予約管理画面を開くためのURLだけ', async () => {
-  for (const path of ['/uketsuke', '/api/yoyaku/admin-url']) {
+await test('受付のパスワードで開けるのは、受付の画面と、予約管理画面を開くためのURL、受付用の API（来院予定だけ・いまのログイン）だけ', async () => {
+  for (const path of ['/uketsuke', '/api/yoyaku/admin-url', '/api/reception/visit-plans', '/api/reception/whoami']) {
     const res = open(path, RECEPTION)
     assert.equal(res.status, 200, path)
     assert.equal(roleGiven(res), 'reception', path)
@@ -98,9 +98,11 @@ await test('役割の印を自分で付けて送っても、受付は受付の�
   delete process.env.CRON_SECRET
 })
 
-await test('proxy が守っている通り道は、受付に通すと決めた2つのほかは、受付に1つも通さない（あとから足した通り道も）', async () => {
-  const ALLOWED = new Set(['/uketsuke', '/api/yoyaku/admin-url'])
+await test('proxy が守っている通り道は、受付に通すと決めたもののほかは、受付に1つも通さない（あとから足した通り道も）', async () => {
+  // /api/reception は、その下ぜんぶが受付用（来院予定だけ・いまのログイン）
+  const ALLOWED = new Set(['/uketsuke', '/api/yoyaku/admin-url', '/api/reception'])
   assert.ok(config.matcher.includes('/uketsuke/:path*'))
+  assert.ok(config.matcher.includes('/api/reception/:path*'))
   for (const pattern of config.matcher) {
     const base = pattern.replace('/:path*', '')
     for (const path of [base, `${base}/x`, `${base}/x/y`]) {
@@ -151,19 +153,53 @@ await test('受付のパスワードを院長・スタッフと同じ文字に�
   process.env.MARKETING_RECEPTION_PASSWORD = 'test-reception-pass'
 })
 
-await test('受付の画面は、カルテの記録を読む部品を使わない（院内アプリの枠・同期・来院予定を入れない）', async () => {
+await test('受付の画面は、カルテの記録を読む部品を使わない（たどって行ける部品を全部しらべる）', async () => {
   const page = read('src/app/(reception)/uketsuke/page.tsx')
   const screen = read('src/components/clinic/ReceptionYoyaku.tsx')
-  for (const src of [page, screen]) {
-    const imports = [...src.matchAll(/from '([^']+)'/g)].map((m) => m[1])
-    for (const banned of ['patient-store', 'sync-service', 'use-karte-sync', 'karte-link', 'visit-plans', 'yoyaku-lane', 'VisitPlan', 'YoyakuFrame', 'AppShell', 'ClinicShell', 'rehab-store', 'rehab-management']) {
-      assert.ok(!imports.some((i) => i.includes(banned)), `${banned} を読みこまない`)
+  const plansPanel = read('src/components/clinic/ReceptionVisitPlans.tsx')
+  // 受付の画面から読みこまれる部品を、たどれるだけたどる（型だけの読みこみは、画面には入らないので数えない）
+  const SRC = new URL('../src/', import.meta.url)
+  const seen = new Map()
+  const resolveFile = (spec, from) => {
+    const base = spec.startsWith('@/') ? new URL(spec.slice(2), SRC) : spec.startsWith('.') ? new URL(spec, from) : null
+    if (!base) return null // npm の部品
+    for (const tail of ['', '.ts', '.tsx', '/index.ts', '/index.tsx']) {
+      const url = new URL(base.href + tail)
+      if (existsSync(url) && statSync(url).isFile()) return url
+    }
+    throw new Error(`読みこみ先が見つからない: ${spec}`)
+  }
+  const walk = (url) => {
+    if (seen.has(url.href)) return
+    const src = readFileSync(url, 'utf8')
+    seen.set(url.href, src)
+    for (const m of src.matchAll(/^(?:import|export)\s+(?!type\b)[^'"]*?from\s+'([^']+)'|^import\s+'([^']+)'|import\('([^']+)'\)/gm)) {
+      const next = resolveFile(m[1] ?? m[2] ?? m[3], url)
+      if (next && /\.tsx?$/.test(next.pathname)) walk(next)
     }
   }
-  // 受付の画面が呼ぶ API は、予約管理画面を開くためのURLだけ
-  assert.deepEqual([...screen.matchAll(/fetch\('([^']+)'/g)].map((m) => m[1]), ['/api/yoyaku/admin-url'])
-  // 「時間未定」の欄（来院予定）は出させない＝返事に visitPlans を付けない
-  assert.ok(/const RECEPTION_HELLO_ACK = \{ type: 'yuuki:karte-hello-ack' \} as const/.test(screen))
+  walk(new URL('../src/app/(reception)/uketsuke/page.tsx', import.meta.url))
+  const files = [...seen.keys()].map((h) => decodeURIComponent(h.slice(SRC.href.length)))
+  for (const need of ['components/clinic/ReceptionYoyaku.tsx', 'components/clinic/ReceptionVisitPlans.tsx', 'lib/visit-plans.ts', 'lib/yoyaku-lane.ts', 'lib/reeval/schedule.ts']) {
+    assert.ok(files.includes(need), `${need} までたどれている`)
+  }
+  // カルテの記録を端末に置く・クラウドとそろえる部品、院内アプリの枠・カルテの画面、サーバー専用の部品には、たどり着かない
+  for (const banned of ['patient-store', 'sync-service', 'sync-merge', 'use-karte-sync', 'karte-link', 'rehab-store', 'VisitPlansPanel', 'VisitPlanDialog', 'YoyakuFrame', 'AppShell', 'ClinicShell', 'rehab-management/', 'line-link', '-server']) {
+    assert.deepEqual(files.filter((f) => f.includes(banned)), [], `${banned} を読みこまない`)
+  }
+  // 端末に置くのは「予約の画面が開くまでの秒数」だけ（カルテの記録 pt_* を読む・書く所は無い）
+  const code = (src) => src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
+  const storageUsers = [...seen.entries()].filter(([, src]) => /localStorage|sessionStorage|indexedDB/.test(code(src))).map(([h]) => decodeURIComponent(h.slice(SRC.href.length)))
+  assert.deepEqual(storageUsers, ['components/clinic/ReceptionYoyaku.tsx'])
+  const storageCalls = [...code(screen).matchAll(/localStorage\.\w+\(([^,)]+)/g)].map((m) => m[1].trim())
+  assert.ok(storageCalls.length >= 2 && storageCalls.every((key) => key === 'LOAD_HISTORY_KEY'), storageCalls.join(','))
+  // 受付の画面が呼ぶ API は、受付に通しているものだけ
+  const calls = new Set([...seen.values()].flatMap((src) => [...src.matchAll(/'(\/api\/[^'?]+)/g)].map((m) => m[1])))
+  assert.deepEqual([...calls].sort(), ['/api/reception/visit-plans', '/api/reception/whoami', '/api/yoyaku/admin-url'])
+  // 「時間未定」の欄は、院内アプリの「予約」と同じ返事（visitPlans: true）で出す。渡すのは、来院予定だけの通り道から読んだ分
+  assert.ok(/postMessage\(KARTE_HELLO_ACK, \{ targetOrigin: event\.origin \}\)/.test(screen))
+  assert.ok(/postMessage\(lanePlansMessage\(date, plansRef\.current\), \{ targetOrigin: target\.origin \}\)/.test(screen))
+  assert.ok(/const store = useReceptionPlans\(true\)/.test(screen) && /const API = '\/api\/reception\/visit-plans'/.test(plansPanel))
   // 予約の画面からの合図は、出どころを確かめてから読む。カルテを開く合図では、画面を移さない
   const handler = screen.slice(screen.indexOf('const onMessage'), screen.indexOf("window.addEventListener('message'"))
   assert.ok(handler.indexOf('if (!isReservationOrigin(event.origin)) return') > 0)
