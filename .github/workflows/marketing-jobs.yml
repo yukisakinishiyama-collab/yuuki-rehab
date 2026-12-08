@@ -6,6 +6,8 @@
 # - NOAH集計の毎晩のまとめ: 21時（日本時間）以降、その日の集計が届いたら院長へLINE1通
 #
 # Vercel無料プランのCronは1日1回のため、GitHub Actionsで補強する。
+# ※ 設定は15分ごとだが、GitHub の予定実行は混んでいると遅れる・飛ぶので、実際に動くのは1日2回ほど（2026-12-09 に確認）。
+#   時刻のきた投稿は、Vercel のスケジュール（vercel.json の schedules。15分ごと）が出す。ここは補助（DECISIONS.md）。
 # リポジトリの Settings → Secrets and variables → Actions に
 # MARKETING_CRON_SECRET（Vercelの CRON_SECRET と同じ値）を登録すると有効になる。
 name: marketing-publish-jobs

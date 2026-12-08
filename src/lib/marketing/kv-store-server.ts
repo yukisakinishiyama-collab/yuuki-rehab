@@ -92,3 +92,86 @@ export async function kvList<T>(prefix: string): Promise<Array<{ key: string; va
     .filter(([key]) => key.startsWith(prefix))
     .map(([key, value]) => ({ key, value: value as T }))
 }
+
+/** 中身の欄の名前（data-><欄>）として、そのまま問い合わせに入れてよい形か */
+const FIELD_RE = /^[A-Za-z][A-Za-z0-9_]*$/
+function safeField(field: string): string {
+  if (!FIELD_RE.test(field)) throw new Error(`KVの欄の名前が不正です (${field})`)
+  return field
+}
+
+/**
+ * プレフィックスに一致する値のうち、中身の <field> が <equals> のものだけの一覧。
+ * 保存先（Supabase）の側でしぼるので、全部の行は読まない（15分ごとの定期実行で、投稿ジョブを毎回ぜんぶ読まないため。2026-12-09）
+ */
+export async function kvListWhere<T>(prefix: string, field: string, equals: string): Promise<Array<{ key: string; value: T }>> {
+  const name = safeField(field)
+  const supabase = createSupabaseServer()
+  if (supabase) {
+    const { data, error } = await supabase
+      .from(TABLE)
+      .select('user_id, data')
+      .like('user_id', `${prefix}%`)
+      .eq(`data->>${name}`, equals)
+      .limit(2000)
+    if (error) throw new Error(`KV一覧の取得に失敗 (${prefix} ${name}=${equals}): ${error.message}`)
+    return (data ?? []).map((row) => ({ key: row.user_id as string, value: row.data as T }))
+  }
+  return Object.entries(fileLoad())
+    .filter(([key, value]) => key.startsWith(prefix) && !!value && typeof value === 'object' && (value as Record<string, unknown>)[name] === equals)
+    .map(([key, value]) => ({ key, value: value as T }))
+}
+
+/**
+ * いまの中身の <field> が <expected> のときだけ書きかえる。書けたら true。
+ * 確かめるのと書くのを保存先が1回で行うので、同時に2つが書こうとしても、書けるのは片方だけ
+ * （投稿ジョブを「これから出す」に移すとき＝同じ投稿を2回出さないため。2026-12-09）
+ */
+export async function kvSetIfField(key: string, value: unknown, field: string, expected: string): Promise<boolean> {
+  const name = safeField(field)
+  const supabase = createSupabaseServer()
+  if (supabase) {
+    const { data, error } = await supabase
+      .from(TABLE)
+      .update({ data: value })
+      .eq('user_id', key)
+      .eq(`data->>${name}`, expected)
+      .select('user_id')
+    if (error) throw new Error(`KV保存（条件つき）に失敗 (${key}): ${error.message}`)
+    return (data ?? []).length > 0
+  }
+  const db = fileLoad()
+  const current = db[key]
+  if (!current || typeof current !== 'object' || (current as Record<string, unknown>)[name] !== expected) return false
+  db[key] = value
+  fileSave(db)
+  return true
+}
+
+/**
+ * 条件つきの書きこみ（kvSetIfField）と、しぼって読む（kvListWhere）が、いまの保存先で正しく働くか。
+ * - conditionalWrite … 合うときは書ける・合わないときは書けない
+ * - filteredList     … 欄の値が合う行だけが返る（合う行を取りこぼさない・合わない行を返さない）
+ * 定期実行の返事に出して、本番の保存先でも二重投稿の守りと15分ごとの読み方が効いていることを確かめられるようにする（2026-12-09）
+ */
+export async function kvStoreSelfCheck(): Promise<{ conditionalWrite: boolean; filteredList: boolean }> {
+  const key = 'mkt:cas-probe'
+  const out = { conditionalWrite: false, filteredList: false }
+  try {
+    await kvSet(key, { state: 'a' })
+    const first = await kvSetIfField(key, { state: 'b' }, 'state', 'a')
+    const second = await kvSetIfField(key, { state: 'c' }, 'state', 'a')
+    out.conditionalWrite = first && !second
+  } catch (error) {
+    console.warn('[kv] 条件つきの書きこみの確かめに失敗:', error instanceof Error ? error.message : error)
+  }
+  try {
+    await kvSet(key, { state: 'b' })
+    const hit = await kvListWhere(key, 'state', 'b')
+    const miss = await kvListWhere(key, 'state', 'a')
+    out.filteredList = hit.length === 1 && hit[0].key === key && miss.length === 0
+  } catch (error) {
+    console.warn('[kv] しぼって読む問い合わせの確かめに失敗:', error instanceof Error ? error.message : error)
+  }
+  return out
+}

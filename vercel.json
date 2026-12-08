@@ -92,5 +92,13 @@
       "path": "/api/backup/monthly",
       "schedule": "30 18 * * *"
     }
-  ]
+  ],
+  "schedules": {
+    "marketing-due-jobs": {
+      "schedule": "*/15 6-22 * * *",
+      "timezone": "Asia/Tokyo",
+      "path": "/api/marketing/jobs/run/due",
+      "requestMethod": "GET"
+    }
+  }
 }

@@ -1,8 +1,10 @@
 /**
  * ジョブ実行エンドポイント（指示書13章）
  *
- * - Vercel Cron（vercel.json。日本時間6〜21時は1時間ごと）と GitHub Actions（15分ごとの設定だが、実際は数時間に1回）から呼ばれる。
+ * - 1時間ごとの「見回り」。Vercel Cron（vercel.json の crons。日本時間6〜21時は1時間ごと）と GitHub Actions（15分ごとの設定だが、実際は1日2回ほど）から呼ばれる。
  *   Vercel の Cron は、予定の時刻から1時間ほどの幅でずれることがある（2026-11-13：18:00 の投稿が 18:34 に出た）
+ * - 時刻のきた投稿は、15分ごとの軽い実行（/api/marketing/jobs/run/due。Vercel のスケジュール）が先に出す（2026-12-09。DECISIONS.md）。
+ *   ここは、その取りこぼしの受け皿と、予定づくり・お知らせ・見張りを受けもつ。15分ごとの実行が止まっても、今までどおりここが投稿を出す
  * - 管理画面の「今すぐ実行」からも呼べる（管理者のBasic認証で許可）
  * - CRON_SECRET 設定時は Authorization: Bearer で保護
  * - 自動投稿（autopilot）のジョブが手動対応になったら、本文と「投稿した」ボタンを院長のLINEへ送る
@@ -12,19 +14,21 @@
  * - YouTube・TikTok の動画：Buffer に渡した投稿が出たかを確かめる／前日に見本と「承認して投稿」ボタンを院長のLINEへ
  * - Google の投稿：Google の審査で拒否されていないかを確かめ、拒否なら「公開失敗」にして院長のLINEへ（gbp-posts-server.ts）
  * - 今日の空き（毎日 8:00・13:00 など）：その日の投稿ジョブを作る（daily-openings-server.ts）。
- *   Cron がずれると、予定の時刻から1時間ほど遅れて出ることがある（2時間を過ぎたら出さない）
+ *   予定は朝の見回りが作り、時刻になったら15分ごとの実行が出す（15分ごとの実行が止まっているときは、1時間ほど遅れて出ることがある。2時間を過ぎたら出さない）
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { refreshInstagramTokenIfNeeded } from '@/lib/marketing/instagram-token'
-import { dueJobs, type PublishJob } from '@/lib/marketing/jobs-store-server'
-import { runOneJob } from '@/lib/marketing/job-runner'
 import { cronOrAdmin } from '@/lib/marketing/auth'
 import { nudgeManualPosts } from '@/lib/marketing/autopilot-server'
+import { runDueJobs } from '@/lib/marketing/due-jobs-server'
+import { beatSummary, runSourceOf } from '@/lib/marketing/run-beat'
+import { noteRun, readRunBeat } from '@/lib/marketing/run-beat-server'
 
 export const maxDuration = 300
 
-async function run() {
+async function run(request: NextRequest) {
   const startedAt = Date.now()
+  const by = runSourceOf(request.headers)
   // IGトークンの定期延長（60日期限対策）。失敗してもジョブ処理は続行する
   await refreshInstagramTokenIfNeeded()
 
@@ -46,44 +50,9 @@ async function run() {
     console.error('求人ストーリーの予定づくりに失敗:', error instanceof Error ? error.message : error)
   }
 
-  const jobs = await dueJobs()
-  const results: Array<{ id: string; channel: string; outcome: string }> = []
-  const manual: PublishJob[] = []
-
-  for (const job of jobs) {
-    // 1件ずつ実行（pending → processing に移せたものだけ。二重実行を防ぐ）
-    const r = await runOneJob(job)
-    if (!r.ran) continue
-    // キャンセルで空いた枠のストーリー（時間帯の外で、あとで出すことにしたもの・やり直し）は、結果を院長のLINEへ
-    if (job.idempotencyKey.startsWith('cancel-story:')) {
-      try {
-        const { reportCancelStory } = await import('@/lib/marketing/cancel-story-server')
-        await reportCancelStory(job, r)
-      } catch (error) {
-        console.error('キャンセルのストーリーのお知らせに失敗:', error instanceof Error ? error.message : error)
-      }
-    }
-    // 今日の空き：Google は前の投稿を消して最新の1本だけ残す／出せなかったときだけ院長のLINEへ
-    if (job.idempotencyKey.startsWith('daily-openings:')) {
-      try {
-        const { afterDailyOpeningsJob } = await import('@/lib/marketing/daily-openings-server')
-        await afterDailyOpeningsJob(job, r)
-      } catch (error) {
-        console.error('今日の空きのあと片付けに失敗:', error instanceof Error ? error.message : error)
-      }
-    }
-    // 求人ストーリー：出せなかったときだけ院長のLINEへ
-    if (job.idempotencyKey.startsWith('recruit-story:')) {
-      try {
-        const { afterRecruitStoryJob } = await import('@/lib/marketing/recruit-story-server')
-        await afterRecruitStoryJob(job, r)
-      } catch (error) {
-        console.error('求人ストーリーのあと片付けに失敗:', error instanceof Error ? error.message : error)
-      }
-    }
-    if (r.outcome === 'action_required' && r.job && !job.idempotencyKey.startsWith('daily-openings:')) manual.push(r.job)
-    results.push({ id: job.id, channel: job.channel, outcome: r.outcome })
-  }
+  // 時刻のきた投稿ジョブを出す（15分ごとの軽い実行 /api/marketing/jobs/run/due と同じ処理。重なっても、出すのは片方だけ）
+  // （見回りは、今までどおり全部のジョブを読んでから選ぶ。15分ごとの実行の取りこぼしの受け皿なので、読み方を別にしておく）
+  const { results, manual } = await runDueJobs(new Date(), { read: 'all' })
 
   // YouTube・TikTok の動画：Buffer に渡した投稿が出たかを確かめる。出せなかったものは手で投稿できるよう、LINEへ届ける
   let buffer: unknown = null
@@ -190,15 +159,27 @@ async function run() {
     console.error('公式LINE の通数の見張りに失敗:', error instanceof Error ? error.message : error)
   }
 
-  return { ok: true, processed: results.length, results, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, reminderHeartbeat, lineQuota, buffer, google, approvals, aiVideos }
+  // 動いた記録（いつ・どこから。15分ごとの実行が本当に動いているかを、画面とこの返事で確かめられるように）
+  await noteRun('full', by)
+  const beat = await readRunBeat().catch(() => null)
+
+  // 二重投稿の守り（条件つきの書きこみ）が、いまの保存先で効いているか。人が呼んだとき・GitHub Actions のときだけ確かめる（毎時の Cron では確かめない）
+  // （15分ごとの実行が使う「しぼって読む」も、同じときに確かめる）
+  let storeCheck: { conditionalWrite: boolean; filteredList: boolean } | null = null
+  if (by === 'external' || by === 'manual') {
+    const { kvStoreSelfCheck } = await import('@/lib/marketing/kv-store-server')
+    storeCheck = await kvStoreSelfCheck()
+  }
+
+  return { ok: true, mode: 'full' as const, by, processed: results.length, results, storeCheck, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, reminderHeartbeat, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
 }
 
 export async function GET(request: NextRequest) {
   if (!cronOrAdmin(request)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  return NextResponse.json(await run())
+  return NextResponse.json(await run(request))
 }
 
 export async function POST(request: NextRequest) {
   if (!cronOrAdmin(request)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  return NextResponse.json(await run())
+  return NextResponse.json(await run(request))
 }

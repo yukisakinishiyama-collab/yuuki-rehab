@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { PublishJob } from '@/lib/marketing/jobs-store-server'
 import type { GooglePostRow, GooglePostsOverview } from '@/lib/marketing/gbp-posts-server'
+import { beatStatus, type BeatStatus } from '@/lib/marketing/run-beat'
 import { CHANNEL_LABELS } from '@/lib/marketing/types'
 import { useMarketingRole } from '@/lib/marketing/use-role'
 
@@ -101,6 +102,8 @@ export default function JobsPage() {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [jobsError, setJobsError] = useState('')
+  /** 15分ごとの自動実行が動いているか（一覧を読んだときの時刻で見る） */
+  const [runStatus, setRunStatus] = useState<BeatStatus | null>(null)
   const [googlePosts, setGooglePosts] = useState<GooglePostsOverview | null>(null)
   const [googleBusy, setGoogleBusy] = useState(false)
 
@@ -133,6 +136,7 @@ export default function JobsPage() {
     } else {
       setJobsError('')
       setJobs(jobsRes.jobs ?? [])
+      setRunStatus(jobsRes.beat ? beatStatus(jobsRes.beat, new Date()) : null)
     }
     if (connRes) setConn(connRes)
   }, [])
@@ -189,6 +193,13 @@ export default function JobsPage() {
         )}
         {message && <span className="text-sm text-slate-600">{message}</span>}
       </div>
+
+      {/* 自動実行が本当に動いているか（2026-12-09：「15分ごと」のはずが、実際は1日2回ほどしか動いていなかった） */}
+      {runStatus && (
+        <p className={`rounded-lg border px-3 py-2 text-sm ${runStatus.tone === 'warn' ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`}>
+          {runStatus.text}
+        </p>
+      )}
 
       {/* API接続確認 */}
       <section className="rounded-xl border border-slate-200 bg-white p-4">
