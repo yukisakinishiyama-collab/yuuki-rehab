@@ -45,6 +45,25 @@ const TO_HOMEPAGE: Array<[string, string]> = [
   ['/symptoms/:path*', '/symptoms'],
 ]
 
+/**
+ * 守りのための応答ヘッダー（2026-12-08 院長「セキュリティーレベルを上げて下さい」。DECISIONS.md）
+ * - どの応答にも：ファイルの種類を勝手に読みかえさせない（nosniff）・ほかのサイトへ移るときに、開いていたアドレスの細かい所を渡さない
+ * - 院内アプリ・受付の画面と API：ほかのサイトのページの中（枠＝iframe）に入れて出させない。
+ *   見えない枠に院内アプリを重ねて、気づかないうちにボタンを押させる手口（クリックジャッキング）を防ぐ。
+ *   院内アプリ自身の中の枠（'self'）は通す。ホームページ向けの公開ページ（/yoyaku-net・/liff など）には掛けない
+ * パスワードの確かめ・受付の通り道などは src/proxy.ts
+ */
+const SECURITY_HEADERS = [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+]
+const NO_FRAMING_HEADERS = [
+  { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+  { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+]
+/** 院内アプリ・受付の画面（src/proxy.ts の matcher の画面と同じ） */
+const CLINIC_PAGES = ['/dashboard', '/patients', '/yoyaku', '/marketing', '/uketsuke', '/login']
+
 // restart trigger
 const nextConfig: NextConfig = {
   env: {
@@ -62,9 +81,18 @@ const nextConfig: NextConfig = {
     // 宣伝の短い動画（YouTubeショート・TikTok）を院内アプリで見るとき（作りおきが無ければここで組み立てる）
     '/api/marketing/promo-video': ['./node_modules/ffmpeg-static/ffmpeg*'],
   },
-  // 患者さんにお見せする紹介の動画（public/intro）は、院内アプリの中で見せるもの。検索には出さない
   async headers() {
-    return [{ source: '/intro/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }]
+    return [
+      // 患者さんにお見せする紹介の動画（public/intro）は、院内アプリの中で見せるもの。検索には出さない
+      { source: '/intro/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] },
+      // 守りのための応答ヘッダー（上の SECURITY_HEADERS・NO_FRAMING_HEADERS）
+      { source: '/:path*', headers: SECURITY_HEADERS },
+      ...CLINIC_PAGES.flatMap((page) => [
+        { source: page, headers: NO_FRAMING_HEADERS },
+        { source: `${page}/:path*`, headers: NO_FRAMING_HEADERS },
+      ]),
+      { source: '/api/:path*', headers: NO_FRAMING_HEADERS },
+    ]
   },
   async redirects() {
     return [

@@ -67,6 +67,14 @@ export function loadingText(elapsedMs: number, typicalSeconds: number | null): {
  */
 export const FRAME_VISIBLE_MESSAGE = 'yuuki:karte-visible'
 
+/**
+ * 予約管理画面（予約システム）からの合図を受けるのは、Google のこの2つの入れ物だけ。
+ * 院内アプリの「予約」（YoyakuFrame）と受付の画面（ReceptionYoyaku）が、同じ決まりで確かめる
+ */
+export function isReservationOrigin(origin: string): boolean {
+  return origin === 'https://script.google.com' || origin.endsWith('.googleusercontent.com')
+}
+
 export function frameVisibleMessage(visible: boolean): { type: typeof FRAME_VISIBLE_MESSAGE; visible: boolean } {
   return { type: FRAME_VISIBLE_MESSAGE, visible: Boolean(visible) }
 }

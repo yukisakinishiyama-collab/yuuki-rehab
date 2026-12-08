@@ -13,7 +13,8 @@ import { RESERVE_URL } from '@/lib/marketing/clinic'
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
-  // この通り道は院内アプリの Basic 認証の内側（src/proxy.ts）。院長・スタッフのどちらでも使える
+  // この通り道は院内アプリの Basic 認証の内側（src/proxy.ts）。院長・スタッフ・受付のどれでも使える
+  // （受付に通している API はここだけ。返すのは予約管理画面を開くURLだけで、カルテなどの中身は返さない）
   const secret = process.env.RESERVATION_NOTIFY_SECRET
   if (!secret) {
     // 鍵が無いときは、今までどおりパスワードで入ってもらう

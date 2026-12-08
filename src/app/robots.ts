@@ -13,6 +13,8 @@ const DISALLOW = [
   '/intro/',
   '/patients/',
   '/yoyaku/',
+  // 受付の画面（予約管理だけ）
+  '/uketsuke',
   '/marketing/',
   '/login',
   '/liff/',

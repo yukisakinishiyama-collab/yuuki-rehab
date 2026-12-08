@@ -28,7 +28,7 @@ import { getPatients, getVisitPlans, initPatientStore } from '@/lib/patient-stor
 import { matchKartePatients } from '@/lib/karte-link'
 import { adminFrameAge, adminFrameNotice, shouldAutoRefresh, type AdminFrameAge } from '@/lib/yoyaku-ticket'
 import {
-  frameVisibleMessage,
+  frameVisibleMessage, isReservationOrigin,
   LOAD_HISTORY_KEY, PRELOAD_FALLBACK_DELAY_MS, PRELOAD_IDLE_TIMEOUT_MS,
   loadingText, parseLoadHistory, rememberLoadMs, typicalLoadSeconds,
 } from '@/lib/yoyaku-preload'
@@ -48,11 +48,6 @@ async function fetchAdminUrl(): Promise<{ url: string; signed: boolean } | null>
   } catch {
     return null
   }
-}
-
-/** 予約管理画面（GAS）からの合図を受けるのは、Googleのこの2つの入れ物だけ */
-function isReservationOrigin(origin: string): boolean {
-  return origin === 'https://script.google.com' || origin.endsWith('.googleusercontent.com')
 }
 
 function readLoadHistory(): number[] {
