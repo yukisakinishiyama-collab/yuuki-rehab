@@ -132,7 +132,12 @@ export function authEnabled(): boolean {
 export function cronOrAdmin(request: NextRequest): boolean {
   const header = request.headers.get('authorization') ?? ''
   const secret = process.env.CRON_SECRET
-  if (!secret) return true
+  if (!secret) {
+    // 合言葉（CRON_SECRET）が無いとき：手元の開発では今までどおり通す。
+    // Vercel の上（本番・プレビュー）では、だれでも定期実行を動かせてしまうので、院長のパスワードのときだけ通す（2026-12-09）
+    if (!process.env.VERCEL && !process.env.VERCEL_ENV) return true
+    return roleFromBasicHeader(header) === 'admin'
+  }
   if (sameSecret(header, `Bearer ${secret}`)) return true
   return roleFromBasicHeader(header) === 'admin'
 }

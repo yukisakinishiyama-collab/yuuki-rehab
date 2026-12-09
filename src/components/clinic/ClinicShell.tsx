@@ -20,6 +20,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { ExternalLink, EyeOff, Menu, X } from 'lucide-react'
 import { ROLE_COOKIE } from '@/lib/marketing/auth-shared'
 import { closeKeiei, countSecretKey, countSecretTap, extendKeiei, useKeieiOpen } from '@/lib/clinic/keiei-mode'
+import DeviceGate from './DeviceGate'
 import { activeSection, NAV, visibleNav, type NavSection } from './nav'
 
 /** ログイン中の役割（proxy が付ける読み取り用の Cookie。サーバー側の表示では出さない） */
@@ -303,6 +304,8 @@ export default function ClinicShell({ children, extras }: { children: ReactNode;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* 端末の確認（2段階認証）が切れたら、確かめる画面へ送る（画面には何も出さない） */}
+      <DeviceGate />
       {/* PC：左のメニュー */}
       <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 bg-navy lg:block">
         <SideNav

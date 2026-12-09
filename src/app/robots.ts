@@ -15,6 +15,8 @@ const DISALLOW = [
   '/yoyaku/',
   // 受付の画面（予約管理だけ）
   '/uketsuke',
+  // 端末の確認（2段階認証）の画面
+  '/verify',
   '/marketing/',
   '/login',
   '/liff/',

@@ -46,6 +46,7 @@ import {
   RECEPTION_HOME, ROLE_COOKIE, ROLE_HEADER, basicPasswords, clientIp, passwordFingerprint, receptionIpAllowed, roleFromPassword,
   type MarketingRole,
 } from '@/lib/marketing/auth'
+import { DEVICE_API, DEVICE_COOKIE, DEVICE_GATE_PATHS, DEVICE_VERIFY_PAGE, deviceCovers, deviceVerifyOn, readDeviceToken } from '@/lib/marketing/device-verify'
 import { LOCK_MS, createLoginGuard, loginGuardEnabled } from '@/lib/marketing/login-guard'
 
 /**
@@ -56,8 +57,16 @@ import { LOCK_MS, createLoginGuard, loginGuardEnabled } from '@/lib/marketing/lo
  *                            この下に置く API は、受付に見せてよいものだけ（カルテの中身・LINE の宛先・売上を返さない）
  * 足すときは、その通り道がカルテ（患者さんの記録）・売上・LINE の中身を返さないことを確かめてから。
  * /api/sync（カルテ全部の控え）や /api/yoyaku/feed・/api/line-link は、受付には通さない。
+ * - /verify・/api/auth/device … 端末の確認（2段階認証。lib/marketing/device-verify.ts）
  */
-const RECEPTION_PATHS = [RECEPTION_HOME, '/api/yoyaku/admin-url', '/api/reception']
+const RECEPTION_PATHS = [
+  RECEPTION_HOME,
+  '/api/yoyaku/admin-url',
+  '/api/reception',
+  // 端末の確認（2段階認証）の画面と API。確認コードを頼む・入れるだけで、カルテなどの中身は返さない
+  DEVICE_VERIFY_PAGE,
+  DEVICE_API,
+]
 
 const PUBLIC_PATHS = [
   '/api/marketing/line/webhook',
@@ -220,6 +229,12 @@ export function proxy(request: NextRequest) {
         // 受付は、決めたもの（RECEPTION_PATHS）だけ。カルテ・経営・集客と、その API は開けない
         if (!isUnder(RECEPTION_PATHS, pathname)) return receptionOnly(request)
       }
+      // 端末の確認（2段階認証）：パスワードが合っていても、確かめていない端末は、確かめる画面だけ
+      // （院長の LINE に届くコードを入れると、その端末は30日使える。受付で確かめた端末では、院長・スタッフには上がれない）
+      if (deviceVerifyOn() && !isUnder(DEVICE_GATE_PATHS, pathname)) {
+        const device = readDeviceToken(request.cookies.get(DEVICE_COOKIE)?.value)
+        if (!deviceCovers(device, role)) return needDevice(request)
+      }
       return pass(request, role)
     }
     if (guarding && guard.noteWrong(ip, mark)) {
@@ -229,6 +244,19 @@ export function proxy(request: NextRequest) {
   }
 
   return unauthorized(request)
+}
+
+/**
+ * 確かめていない端末への返事。画面は、端末を確かめる画面へ送る（開いたアドレスは持っていかない）。
+ * API には 403 と短い文だけ（中身は何も返さない。院内アプリの見はり DeviceGate が気づいて、確かめる画面へ送る）
+ */
+function needDevice(request: NextRequest) {
+  if (!wantsPage(request)) {
+    return NextResponse.json({ error: 'この端末は、まだ確認されていません', code: 'device_unverified' }, { status: 403, headers: { 'Cache-Control': 'no-store' } })
+  }
+  const response = NextResponse.redirect(new URL(DEVICE_VERIFY_PAGE, request.url))
+  response.headers.set('Cache-Control', 'no-store')
+  return response
 }
 
 /** まちがったパスワードが続いたときの返事（429。パスワードの入力画面は出さない） */
@@ -291,6 +319,9 @@ export const config = {
     // 受付の画面（予約管理だけ。受付・院長・スタッフのどのパスワードでも開ける）
     '/uketsuke/:path*',
     '/login',
+    // 端末の確認（2段階認証）の画面と API（パスワードは要る。端末の印は要らない）
+    '/verify',
+    '/api/auth/:path*',
     '/api/marketing/:path*',
     '/api/sync/:path*',
     '/api/yoyaku/:path*',
