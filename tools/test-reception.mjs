@@ -100,7 +100,8 @@ await test('役割の印を自分で付けて送っても、受付は受付の�
 
 await test('proxy が守っている通り道は、受付に通すと決めたもののほかは、受付に1つも通さない（あとから足した通り道も）', async () => {
   // /api/reception は、その下ぜんぶが受付用（来院予定だけ・いまのログイン）
-  const ALLOWED = new Set(['/uketsuke', '/api/yoyaku/admin-url', '/api/reception'])
+  // /verify・/api/auth/device は、端末の確認（2段階認証）の画面と API（確認コードを頼む・入れるだけ。カルテなどの中身は返さない。2026-12-09）
+  const ALLOWED = new Set(['/uketsuke', '/api/yoyaku/admin-url', '/api/reception', '/verify'])
   assert.ok(config.matcher.includes('/uketsuke/:path*'))
   assert.ok(config.matcher.includes('/api/reception/:path*'))
   for (const pattern of config.matcher) {
@@ -113,6 +114,10 @@ await test('proxy が守っている通り道は、受付に通すと決めた�
       else assert.ok(res.status === 403 || res.status === 307 || publicPath, `${path} → ${res.status}`)
     }
   }
+  // /api/auth の下で受付に通すのは、端末の確認（/api/auth/device）だけ
+  assert.equal(roleGiven(open('/api/auth/device', RECEPTION, { headers: { accept: 'application/json' } })), 'reception')
+  assert.equal(open('/api/auth/devices', RECEPTION, { headers: { accept: 'application/json' } }).status, 403)
+  assert.equal(open('/api/auth/other', RECEPTION, { headers: { accept: 'application/json' } }).status, 403)
 })
 
 await test('院長・スタッフは今までどおり。受付の画面も開ける（受付に何が見えるかを確かめられる）', async () => {
@@ -195,7 +200,8 @@ await test('受付の画面は、カルテの記録を読む部品を使わな�
   assert.ok(storageCalls.length >= 2 && storageCalls.every((key) => key === 'LOAD_HISTORY_KEY'), storageCalls.join(','))
   // 受付の画面が呼ぶ API は、受付に通しているものだけ
   const calls = new Set([...seen.values()].flatMap((src) => [...src.matchAll(/'(\/api\/[^'?]+)/g)].map((m) => m[1])))
-  assert.deepEqual([...calls].sort(), ['/api/reception/visit-plans', '/api/reception/whoami', '/api/yoyaku/admin-url'])
+  // （/api/auth/device は、端末の確認の見はり DeviceGate が「この端末が確かめ済みか」だけを読む。2026-12-09）
+  assert.deepEqual([...calls].sort(), ['/api/auth/device', '/api/reception/visit-plans', '/api/reception/whoami', '/api/yoyaku/admin-url'])
   // 「時間未定」の欄は、院内アプリの「予約」と同じ返事（visitPlans: true）で出す。渡すのは、来院予定だけの通り道から読んだ分
   assert.ok(/postMessage\(KARTE_HELLO_ACK, \{ targetOrigin: event\.origin \}\)/.test(screen))
   assert.ok(/postMessage\(lanePlansMessage\(date, plansRef\.current\), \{ targetOrigin: target\.origin \}\)/.test(screen))

@@ -118,7 +118,11 @@ export async function kvListWhere<T>(prefix: string, field: string, equals: stri
     return (data ?? []).map((row) => ({ key: row.user_id as string, value: row.data as T }))
   }
   return Object.entries(fileLoad())
-    .filter(([key, value]) => key.startsWith(prefix) && !!value && typeof value === 'object' && (value as Record<string, unknown>)[name] === equals)
+    .filter(([key, value]) => {
+      if (!key.startsWith(prefix) || !value || typeof value !== 'object') return false
+      const now = (value as Record<string, unknown>)[name]
+      return now !== undefined && now !== null && String(now) === equals
+    })
     .map(([key, value]) => ({ key, value: value as T }))
 }
 
@@ -142,7 +146,9 @@ export async function kvSetIfField(key: string, value: unknown, field: string, e
   }
   const db = fileLoad()
   const current = db[key]
-  if (!current || typeof current !== 'object' || (current as Record<string, unknown>)[name] !== expected) return false
+  // 保存先（data->>欄）は文字にして比べるので、手元のファイルでも同じように文字にして比べる（数の欄でも使えるように）
+  const now = current && typeof current === 'object' ? (current as Record<string, unknown>)[name] : undefined
+  if (now === undefined || now === null || String(now) !== expected) return false
   db[key] = value
   fileSave(db)
   return true
