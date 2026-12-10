@@ -18,7 +18,7 @@ npm run lint     # ESLint
 
 ゆうき整骨院のサイトと院内アプリで、同一の Next.js App Router 上に二つの領域がある。
 
-**公開サイト** — `src/app/(website)/` — 症状別ページ（ACL、半月板など）、ブログ、FAQ、料金、競技復帰ドリル。コンポーネントは `src/components/site/`。患者さん向けの LINE 予約の入口 `src/app/liff/` と `/api/liff` も公開。
+**公開サイト** — `src/app/(website)/` — 症状別ページ（ACL、半月板など）、ブログ、FAQ、料金、競技復帰ドリル。コンポーネントは `src/components/site/`。検索・AI に見せる院の公式の案内は、ホームページ（shimonoseki-yuuki.com。Netlify・リポジトリの外）の1つだけ：このアプリの公開ページの大半はホームページへ送り（`next.config.ts` の `TO_HOMEPAGE`。AI 向けの `/llms.txt` も）、残るページの構造化データはホームページと同じ院（`@id`＝`https://shimonoseki-yuuki.com/#business`。`src/lib/site/seo.ts` の `HOMEPAGE_URL`・`CLINIC_DESCRIPTION`）を指す。題名・説明に「専門」「特化」は使わない（2026-12-10。DECISIONS.md。`npx tsx tools/test-public-identity.mjs`）。患者さん向けの LINE 予約の入口 `src/app/liff/` と `/api/liff` も公開。
 
 **院内アプリ** — `src/app/(app)/` — 予約管理・カルテ・経営（売上・来院）・集客の4つに絞った院内専用アプリ。共通の枠は `src/components/rehab/AppShell.tsx` → `src/components/clinic/ClinicShell.tsx`（メニューは `src/components/clinic/nav.ts`。PCは左、スマホは下の5タブ）。
 

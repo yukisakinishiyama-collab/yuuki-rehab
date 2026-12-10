@@ -21,7 +21,10 @@ const HOMEPAGE = 'https://shimonoseki-yuuki.com'
 // ネット予約の入口（/yoyaku-net）・LINE予約（/liff）・競技復帰ドリル（/drills。ホームページに同じページが無い）は残す
 const TO_HOMEPAGE: Array<[string, string]> = [
   ['/', '/'],
-  ['/first-visit', '/about'],
+  // ホームページに「はじめての方へ」ができた（2026-11-08）ので、同じページへ
+  ['/first-visit', '/first-visit'],
+  // AI 向けの院の案内（llms.txt）は、ホームページの1つだけにする（2026-12-10。このアプリの古い案内は消した）
+  ['/llms.txt', '/llms.txt'],
   ['/price', '/price'],
   ['/access', '/access'],
   ['/faq', '/faq'],
