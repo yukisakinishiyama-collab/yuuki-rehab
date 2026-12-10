@@ -7,8 +7,20 @@
  */
 import { DEFAULT_CLINIC_PROFILE } from '@/lib/marketing/clinic'
 
-/** 本番の正規 URL（末尾スラッシュなし） */
+/** このアプリ（院内アプリ・予約の入口）の URL（末尾スラッシュなし）。院内アプリへのリンク・計測リンクに使う */
 export const SITE_URL = 'https://yuuki-rehab.vercel.app'
+
+/**
+ * 院の公式ホームページ（検索・AI に見せる本来のサイト。Netlify）。
+ * このアプリに残っている公開ページ（競技復帰ドリル・プライバシーポリシー・予約の入口）の構造化データは、
+ * ホームページと同じ「院」（@id）を指す。2つのサイトが別々の院の案内に見えると、検索や AI の答えが割れるため
+ * （2026-12-10：Bing の院の説明文が、このアプリの古い説明文になっていた。DECISIONS.md）
+ */
+export const HOMEPAGE_URL = 'https://shimonoseki-yuuki.com'
+
+/** 院の説明文（ホームページの構造化データと同じ文。「専門」「特化」などの言い方はしない） */
+export const CLINIC_DESCRIPTION =
+  '山口県下関市彦島の整骨院（接骨院）。柔道整復師3名が、超音波エコーでの観察と運動療法で、スポーツのケガ、成長期のスポーツ障害、手術前後のリハビリ、交通事故のケガの相談に対応します。リハビリは完全予約制、急なケガは予約不要。駐車場3〜4台。'
 
 const clinic = DEFAULT_CLINIC_PROFILE
 
@@ -17,35 +29,32 @@ function toE164(phone: string): string {
   return phone.replace(/^0/, '+81-')
 }
 
-/** 医院の構造化データ（MedicalClinic）。全公開ページに一度だけ埋め込む */
+/** 院の構造化データ。ホームページ（shimonoseki-yuuki.com）の LocalBusiness と同じ @id・同じ中身にそろえる */
 export function medicalClinicJsonLd(): Record<string, unknown> {
   return {
     '@context': 'https://schema.org',
-    '@type': ['MedicalClinic', 'LocalBusiness'],
-    '@id': `${SITE_URL}/#clinic`,
+    '@type': ['LocalBusiness', 'MedicalBusiness'],
+    '@id': `${HOMEPAGE_URL}/#business`,
     name: clinic.name,
-    alternateName: 'YUUKI SEIKOTSU-IN',
-    description:
-      'スポーツ障害・術前術後リハビリ・競技復帰に特化した山口県下関市の整骨院。運動療法・動作改善を重視した医学的根拠に基づく施術を提供。',
-    url: SITE_URL,
+    alternateName: ['YUUKI SEIKOTSU-IN', 'ゆうきせいこついん'],
+    description: CLINIC_DESCRIPTION,
+    url: `${HOMEPAGE_URL}/`,
     telephone: toE164(clinic.phone),
-    image: `${SITE_URL}/app-icon-512.png`,
-    logo: `${SITE_URL}/app-icon-512.png`,
-    priceRange: '¥¥',
+    image: `${HOMEPAGE_URL}/assets/exterior.jpg`,
+    logo: `${HOMEPAGE_URL}/assets/logo.jpg`,
     currenciesAccepted: 'JPY',
-    medicalSpecialty: ['Physiotherapy', 'SportsMedicine'],
     address: {
       '@type': 'PostalAddress',
-      // 住所は「山口県下関市彦島江の浦町9丁目1-14」を分解
+      // 住所は「〒750-0075 山口県下関市彦島江の浦町9丁目1-14」を分解
+      postalCode: '750-0075',
       streetAddress: '彦島江の浦町9丁目1-14',
       addressLocality: '下関市',
       addressRegion: '山口県',
       addressCountry: 'JP',
     },
     areaServed: [
-      { '@type': 'City', name: '下関市' },
-      { '@type': 'AdministrativeArea', name: '山口県' },
-      { '@type': 'City', name: '北九州市' },
+      { '@type': 'City', name: '山口県下関市' },
+      { '@type': 'Place', name: '下関市彦島' },
     ],
     // 施術時間: 平日 午前10-13・午後15-20 / 土 10-15 / 日祝 休み
     openingHoursSpecification: [
