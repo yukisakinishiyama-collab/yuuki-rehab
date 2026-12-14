@@ -97,7 +97,10 @@ try {
     row('EEE111', '2030-01-14', '12:00', '連携なし 三郎', '08000001111'), // LINE と結びついていない方
     row('AAA333', '2030-02-01', '21:00', '架空 花子', '090-1111-2222'),
   ]
-  const opts = { clinicName: 'ゆうき整骨院', phone: '083-265-4545', reserveUrl: 'https://liff.line.me/test' }
+  // 「いま」は 2030-01-10 の 11:00（日本時間）。ネットでの変更・キャンセルは、ご予約日の2日前まで
+  // （lib/reservation-change-rule.ts）＝ 1/12 からの予約にはリンク、1/10・1/11 の予約はお電話だけ
+  const NOW = new Date('2030-01-10T02:00:00Z')
+  const opts = { clinicName: 'ゆうき整骨院', phone: '083-265-4545', reserveUrl: 'https://liff.line.me/test', now: NOW }
 
   await test('カルテと結びついた LINE：その LINE に届く予約だけ（ご家族の分も・過ぎた時間とほかの方の予約は出さない）', async () => {
     const r = await S.resolveReservationCheck(HANAKO)
@@ -111,7 +114,10 @@ try {
     const text = C.reservationCheckText(r, opts)
     assert.match(text, /■ 架空 花子 様[\s\S]*1月10日（木） 18:00〜[\s\S]*予約番号：AAA222[\s\S]*2月1日（金） 21:00〜/)
     assert.match(text, /■ 架空 一郎 様[\s\S]*1月12日（土） 10:30〜/)
-    assert.ok(text.includes(reservationChangeUrl('BBB111')), '変更・キャンセルのリンク')
+    assert.ok(text.includes(`日時の変更・キャンセルは、本日まで、こちらから（入力はいりません）\n${reservationChangeUrl('BBB111')}`), '2日先の予約：リンクと「いつまで」')
+    assert.ok(text.includes(`日時の変更・キャンセルは、1月30日（水）まで、こちらから（入力はいりません）\n${reservationChangeUrl('AAA333')}`))
+    assert.ok(!text.includes(reservationChangeUrl('AAA222')), '今日の予約には、リンクを出さない')
+    assert.match(text, /予約番号：AAA222\nこのご予約の変更・キャンセルは、お電話（083-265-4545）でお願いします。/)
     assert.doesNotMatch(text, /別人|CCC111|LINE 予約子|DDD111|連携なし|EEE111|AAA111|090|070|080/, 'ほかの方・電話番号は出さない')
     assert.match(text, /このトーク・お電話（083-265-4545）でも承ります。$/)
   })
@@ -120,8 +126,22 @@ try {
     const r = await S.resolveReservationCheck(LINER)
     assert.deepEqual(r.items.map((i) => [i.reservationNo, i.name]), [['DDD111', 'LINE 予約子']])
     const text = C.reservationCheckText(r, opts)
-    assert.match(text, /^LINE 予約子 様\n\nゆうき整骨院です。これからのご予約は、次のとおりです。\n\n📅 1月13日（日） 11:00〜\n🎫 予約番号：DDD111\n日時の変更・キャンセルは、こちらから（入力はいりません）\n/)
+    assert.match(text, /^LINE 予約子 様\n\nゆうき整骨院です。これからのご予約は、次のとおりです。\n\n📅 1月13日（日） 11:00〜\n🎫 予約番号：DDD111\n日時の変更・キャンセルは、1月11日（金）まで、こちらから（入力はいりません）\n/)
     assert.doesNotMatch(text, /■/, '1人のときは、お名前を上に1回')
+  })
+
+  await test('締め切りを過ぎた予約だけのとき：リンクを出さず、お電話だけ（「このトークでも」は付けない）', () => {
+    const items = [{ name: '架空 花子', date: '2030-01-11', time: '15:00', reservationNo: 'ZZZ111' }]
+    const text = C.reservationCheckText({ kind: 'found', items, changeUrls: { ZZZ111: reservationChangeUrl('ZZZ111') } }, opts)
+    assert.equal(
+      text,
+      ['架空 花子 様', '', 'ゆうき整骨院です。これからのご予約は、次のとおりです。', '', '📅 1月11日（金） 15:00〜', '🎫 予約番号：ZZZ111',
+        'このご予約の変更・キャンセルは、お電話（083-265-4545）でお願いします。'].join('\n'),
+    )
+    assert.ok(!text.includes('rk='))
+    // 時間を決めない来院予定があるときは、今までどおり「このトーク・お電話でも」
+    const withPlan = C.reservationCheckText({ kind: 'found', items, plans: [{ name: '架空 花子', date: '2030-01-20' }] }, opts)
+    assert.match(withPlan, /このトーク・お電話（083-265-4545）でも承ります。$/)
   })
 
   await test('結びついているが予約が無い方・結びついていない LINE', async () => {

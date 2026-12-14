@@ -76,31 +76,69 @@ try {
     assert.equal(reservationChangeUrl('ABC'), '')
   })
 
-  await test('確定のお知らせ：リンクが無ければ今までどおり。あればリンクつきの案内になる', () => {
+  // ネットでの変更・キャンセルは、ご予約日の2日前まで（lib/reservation-change-rule.ts。2026-12-14）。
+  // 文面は「いま」で変わるので、時刻を決めて確かめる（日本時間で数える）
+  const jst = (ymd, hm = '11:00') => new Date(`${ymd}T${hm}:00+09:00`)
+
+  await test('確定のお知らせ：締め切りの前は「◯月◯日まで、こちらから」＋リンク。リンクが無ければトーク・お電話（いつまでかを書く）', () => {
     const base = { name: '山田 花子', date: '2030-01-11', time: '10:30', reservationNo: 'A2B3C4' }
+    const now = jst('2030-01-05')
     assert.equal(
-      msg.patientConfirmText(base),
+      msg.patientConfirmText(base, now),
       ['山田 花子 様', '', 'ゆうき整骨院です。ご予約ありがとうございます。', '以下の内容で確定しました。', '', '📅 日時：1月11日（金） 10:30〜', '🎫 予約番号：A2B3C4', '',
-        '変更・キャンセルは、このトークまたは', 'お電話（083-265-4545）へお気軽にどうぞ。', '当日はお気をつけてお越しください😊'].join('\n'),
+        '変更・キャンセルは、1月9日（水）までに、このトークまたは', 'お電話（083-265-4545）へお気軽にどうぞ。', '当日はお気をつけてお越しください😊'].join('\n'),
     )
     assert.equal(
-      msg.patientConfirmText({ ...base, changeUrl: urlOf('A2B3C4') }),
+      msg.patientConfirmText({ ...base, changeUrl: urlOf('A2B3C4') }, now),
       ['山田 花子 様', '', 'ゆうき整骨院です。ご予約ありがとうございます。', '以下の内容で確定しました。', '', '📅 日時：1月11日（金） 10:30〜', '🎫 予約番号：A2B3C4', '',
-        '日時の変更・キャンセルは、こちらから（入力はいりません）', urlOf('A2B3C4'), 'このトーク・お電話（083-265-4545）でも承ります。', '当日はお気をつけてお越しください😊'].join('\n'),
+        '日時の変更・キャンセルは、1月9日（水）まで、こちらから（入力はいりません）', urlOf('A2B3C4'), '前日と当日は、お電話（083-265-4545）でお願いします。', '当日はお気をつけてお越しください😊'].join('\n'),
     )
+    // 締め切りの日（2日前）のうちは「本日まで」。その日の夜 23:59 まで開いている
+    const lastDay = msg.patientConfirmText({ ...base, changeUrl: urlOf('A2B3C4') }, jst('2030-01-09', '23:59'))
+    assert.ok(lastDay.includes(`日時の変更・キャンセルは、本日まで、こちらから（入力はいりません）\n${urlOf('A2B3C4')}`))
   })
 
-  await test('前日のお知らせ：リンクが無ければ今までどおり。あればリンクつき', () => {
-    const now = new Date('2030-01-10T02:00:00Z')
+  await test('確定のお知らせ：前日・当日に取った予約には、リンクを入れず、お電話だけ', () => {
+    const base = { name: '山田 花子', date: '2030-01-11', time: '10:30', reservationNo: 'A2B3C4', changeUrl: urlOf('A2B3C4') }
+    for (const now of [jst('2030-01-10', '00:00'), jst('2030-01-10', '19:30'), jst('2030-01-11', '08:10')]) {
+      const text = msg.patientConfirmText(base, now)
+      assert.equal(
+        text,
+        ['山田 花子 様', '', 'ゆうき整骨院です。ご予約ありがとうございます。', '以下の内容で確定しました。', '', '📅 日時：1月11日（金） 10:30〜', '🎫 予約番号：A2B3C4', '',
+          '変更・キャンセルは、お電話（083-265-4545）でお願いします。', '当日はお気をつけてお越しください😊'].join('\n'),
+      )
+      assert.ok(!text.includes('rk=') && !text.includes('script.google.com'), 'リンクは入れない')
+    }
+    // 予約日が読めないときも、リンクは入れない（お電話の案内の側へ）
+    assert.ok(!msg.patientConfirmText({ ...base, date: '1月11日' }, jst('2030-01-05')).includes('rk='))
+  })
+
+  await test('前日のお知らせ：リンクも期限も書かない（慌ててキャンセルを誘わない）。枠を取ってあることと、お電話だけ', () => {
+    const now = jst('2030-01-10', '08:00')
     const base = { name: '山田花子', date: '2030-01-11', time: '10:30', reservationNo: 'A2B3C4' }
-    const plain = msg.patientRemindText(base, now)
-    assert.match(plain, /明日のご予約のお知らせです。/)
-    assert.match(plain, /変更・キャンセルは、このトークまたは\nお電話（083-265-4545）へどうぞ。/)
-    assert.ok(!plain.includes('script.google.com'))
     const linked = msg.patientRemindText({ ...base, changeUrl: urlOf('A2B3C4') }, now)
-    assert.ok(linked.includes(`日時の変更・キャンセルは、こちらから（入力はいりません）\n${urlOf('A2B3C4')}\nこのトーク・お電話（083-265-4545）でも承ります。`))
-    assert.match(linked, /※このお知らせが不要な方は/)
-    assert.equal(linked.replace(`日時の変更・キャンセルは、こちらから（入力はいりません）\n${urlOf('A2B3C4')}\nこのトーク・お電話（083-265-4545）でも承ります。`, '変更・キャンセルは、このトークまたは\nお電話（083-265-4545）へどうぞ。'), plain, 'ほかの行は同じ')
+    assert.equal(
+      linked,
+      ['山田花子 様', '', 'ゆうき整骨院です。明日のご予約のお知らせです。', '', '📅 日時：1月11日（金） 10:30〜', '🎫 予約番号：A2B3C4',
+        '📍 場所：山口県下関市彦島江の浦町9丁目1-14（駐車場あり（院の前・3〜4台））', '',
+        'このお時間は、山田花子 様のためにお取りしています。', 'ご都合が悪くなったときは、お電話（083-265-4545）でご連絡ください。', '',
+        '※このお知らせが不要な方は「予約のお知らせ停止」と送ってください。'].join('\n'),
+    )
+    assert.ok(!linked.includes('rk=') && !linked.includes('script.google.com'), 'リンクは入れない')
+    assert.ok(!/キャンセル|まで/.test(linked.split('※')[0]), '「キャンセル」「◯日まで」は書かない')
+    assert.equal(msg.patientRemindText(base, now), linked, 'リンクを渡しても渡さなくても同じ')
+    // お名前が無いとき
+    assert.match(msg.patientRemindText({ ...base, name: '' }, now), /このお時間は、ご予約の方のためにお取りしています。/)
+    // 当日に送る分（予備）も同じ
+    assert.ok(!msg.patientRemindText({ ...base, changeUrl: urlOf('A2B3C4') }, jst('2030-01-11', '08:00')).includes('rk='))
+    // 効果を約束する言葉・急がせる言葉は入れない
+    assert.ok(!/治|必ず|今すぐ|限定|お早めに/.test(linked))
+  })
+
+  await test('前日のお知らせの文を、締め切りの前（2日以上先の予約）に送るときだけ、確定と同じ案内（リンクと「いつまで」）', () => {
+    const text = msg.patientRemindText({ name: '山田花子', date: '2030-01-11', time: '10:30', reservationNo: 'A2B3C4', changeUrl: urlOf('A2B3C4') }, jst('2030-01-08'))
+    assert.ok(text.includes(`日時の変更・キャンセルは、1月9日（水）まで、こちらから（入力はいりません）\n${urlOf('A2B3C4')}\n前日と当日は、お電話（083-265-4545）でお願いします。`))
+    assert.ok(!text.includes('明日の'))
   })
 
   await test('文面に入れるリンクは、予約ページのものだけ（ほかのアドレス・改行は入れない）', () => {
@@ -111,16 +149,21 @@ try {
     }
   })
 
-  await test('「日時を変更しました」の文面：新しい日時・変更前・もう一度変えるときのリンク', () => {
-    const text = msg.patientChangeText({ name: '山田花子', date: '2030-01-18', time: '17:00', prevDate: '2030-01-16', prevTime: '10:00', reservationNo: 'A2B3C4', changeUrl: urlOf('A2B3C4') })
+  await test('「日時を変更しました」の文面：新しい日時・変更前・もう一度変えるときのリンク（締め切りの前だけ）', () => {
+    const now = jst('2030-01-12')
+    const input = { name: '山田花子', date: '2030-01-18', time: '17:00', prevDate: '2030-01-16', prevTime: '10:00', reservationNo: 'A2B3C4', changeUrl: urlOf('A2B3C4') }
+    const text = msg.patientChangeText(input, now)
     assert.equal(
       text,
       ['山田花子 様', '', 'ゆうき整骨院です。ご予約の日時を変更しました。', '', '📅 新しい日時：1月18日（金） 17:00〜', '（変更前：1月16日（水） 10:00〜）', '🎫 予約番号：A2B3C4', '',
-        'もう一度変更・キャンセルするときは、こちらから', urlOf('A2B3C4'), 'このトーク・お電話（083-265-4545）でも承ります。', '当日はお気をつけてお越しください😊'].join('\n'),
+        'もう一度変更・キャンセルするときは、1月16日（水）まで、こちらから', urlOf('A2B3C4'), '前日と当日は、お電話（083-265-4545）でお願いします。', '当日はお気をつけてお越しください😊'].join('\n'),
     )
-    const plain = msg.patientChangeText({ name: '山田\n花子', date: '2030-01-18', time: '17:00', reservationNo: 'A2B3C4' })
+    const plain = msg.patientChangeText({ name: '山田\n花子', date: '2030-01-18', time: '17:00', reservationNo: 'A2B3C4' }, now)
     assert.match(plain, /^山田 花子 様\n/, 'お名前の改行は取る')
-    assert.ok(!plain.includes('変更前') && plain.includes('変更・キャンセルは、このトークまたは\nお電話（083-265-4545）へどうぞ。'))
+    assert.ok(!plain.includes('変更前') && plain.includes('変更・キャンセルは、1月16日（水）までに、このトークまたは\nお電話（083-265-4545）へどうぞ。'))
+    // 明日・今日へ変えたとき（締め切りのあと）：リンクを入れず、お電話だけ
+    const late = msg.patientChangeText(input, jst('2030-01-17'))
+    assert.ok(late.includes('これからの変更・キャンセルは、お電話（083-265-4545）でお願いします。') && !late.includes('rk='))
     // 効果を約束する言葉・急がせる言葉は入れない
     for (const t of [text, plain]) assert.ok(!/治|必ず|今すぐ|限定/.test(t))
   })
@@ -247,18 +290,24 @@ try {
     assert.equal(pushes.length, 0)
   })
 
-  await test('受け口：LINE から予約した方への「確定しました」「前日のお知らせ」にも、変更用のリンクが入る', async () => {
+  await test('受け口：LINE から予約した方への「確定しました」には変更用のリンク（締め切りの前だけ）。「前日のお知らせ」には入れない', async () => {
     pushes.length = 0
     await saveRule('reservation_remind', { mode: 'on', dailyLimit: 60 })
     const sealed = sealUserId(LIFFER, SECRET)
     const confirm = await (await post({ kind: 'patient-confirm', sealed, reservationNo: 'E5F6G7', name: '架空 三郎', date: dayAfter(3), time: '10:30' })).json()
     assert.equal(confirm.delivered, true)
     assert.equal(pushes[0].to, LIFFER)
-    assert.ok(pushes[0].text.includes(`日時の変更・キャンセルは、こちらから（入力はいりません）\n${urlOf('E5F6G7')}`))
+    assert.match(pushes[0].text, /日時の変更・キャンセルは、.+まで、こちらから（入力はいりません）\n/)
+    assert.ok(pushes[0].text.includes(`こちらから（入力はいりません）\n${urlOf('E5F6G7')}\n前日と当日は、お電話（083-265-4545）でお願いします。`))
     assert.match(pushes[0].text, /以下の内容で確定しました。/)
     const remind = await (await post({ kind: 'patient-remind', sealed, reservationNo: 'E5F6G7', name: '架空 三郎', date: dayAfter(1), time: '10:30' })).json()
     assert.equal(remind.delivered, true)
-    assert.ok(pushes[1].text.includes(urlOf('E5F6G7')))
+    // 前日のお知らせには、リンクを入れない（ネットでの変更・キャンセルは2日前まで）
+    assert.ok(!pushes[1].text.includes('rk=') && pushes[1].text.includes('ご都合が悪くなったときは、お電話（083-265-4545）でご連絡ください。'))
+    // 明日の予約の「確定しました」にも入れない
+    await post({ kind: 'patient-confirm', sealed, reservationNo: 'E5F6G8', name: '架空 三郎', date: dayAfter(1), time: '11:30' })
+    assert.ok(!pushes[2].text.includes('rk=') && pushes[2].text.includes('変更・キャンセルは、お電話（083-265-4545）でお願いします。'))
+    pushes.length = 2
     // キャンセルの確認には入れない（もう変更できないため）
     await post({ kind: 'patient-cancel', sealed, reservationNo: 'E5F6G7', name: '架空 三郎', date: dayAfter(1), time: '10:30' })
     assert.ok(!pushes[2].text.includes('rk='))
