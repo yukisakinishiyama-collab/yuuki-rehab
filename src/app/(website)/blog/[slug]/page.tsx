@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation'
 import { Calendar, Tag, ChevronRight, Clock, AlertCircle } from 'lucide-react'
 import JsonLd from '@/components/site/JsonLd'
 import { BLOG_POSTS, getPostBySlug } from '@/lib/site/blog'
-import { SITE_URL, breadcrumbJsonLd } from '@/lib/site/seo'
+import { HOMEPAGE_URL, SITE_URL, breadcrumbJsonLd } from '@/lib/site/seo'
 
 /** 全記事を静的生成する */
 export function generateStaticParams() {
@@ -60,7 +60,7 @@ export default async function BlogArticlePage({
     articleSection: post.category,
     mainEntityOfPage: `${SITE_URL}/blog/${post.slug}`,
     author: { '@type': 'Organization', name: 'ゆうき整骨院', url: SITE_URL },
-    publisher: { '@id': `${SITE_URL}/#clinic` },
+    publisher: { '@id': `${HOMEPAGE_URL}/#business` },
   }
 
   return (

@@ -44,8 +44,8 @@ const LOG_KEY = 'keiei:followup-log'
 interface FollowupLog {
   /** カルテの ID → 送った日（YYYY-MM-DD。新しい順・5件まで） */
   sent: Record<string, string[]>
-  /** 最近の送信（新しい順・200件まで。お名前と日時だけ） */
-  recent: Array<{ at: string; name: string; ok: boolean; error?: string }>
+  /** 最近の送信（新しい順・200件まで。お名前と日時だけ。via: 'chat'＝チャット画面から人が送った分＝通数を使わない） */
+  recent: Array<{ at: string; name: string; ok: boolean; error?: string; via?: 'line' | 'chat' }>
 }
 
 export async function getFollowupLog(): Promise<FollowupLog> {
@@ -104,10 +104,12 @@ interface Resolved extends FollowupCheck {
   /** 送るときだけ使う（外へは返さない） */
   userId?: string
   linkName?: string
+  /** 表示名を覚えておく印（LINE の宛先そのものではない） */
+  linkKey?: string
 }
 
 /** 1人ずつ、送ってよいかを確かめる（送らない）。お名前・宛先は返さない */
-async function resolvePeople(people: FollowupPerson[], now: Date): Promise<Resolved[]> {
+async function resolvePeople(people: FollowupPerson[], now: Date, withLineNames = false): Promise<Resolved[]> {
   const today = jstDate(now)
   const secret = process.env.RESERVATION_NOTIFY_SECRET ?? ''
   const [{ kartes, plans }, links, log, upcoming] = await Promise.all([cloudData(), listLineLinks(), getFollowupLog(), fetchUpcomingReservations(now)])
@@ -168,22 +170,34 @@ async function resolvePeople(people: FollowupPerson[], now: Date): Promise<Resol
       out.push(block('recently_sent', lastSentOn, lastSentOn))
       continue
     }
-    out.push({ patientId, sendable: true, ...(lastSentOn ? { lastSentOn } : {}), userId, linkName: link.name })
+    out.push({ patientId, sendable: true, ...(lastSentOn ? { lastSentOn } : {}), userId, linkName: link.name, linkKey: link.key })
+  }
+  // 「LINE の表示名」は、送れる方の分だけ取る（通数は使わない。2026-12-01）
+  if (withLineNames) {
+    const { lineDisplayName } = await import('./line-chat-link-server')
+    await Promise.all(
+      out
+        .filter((r) => r.sendable && r.userId && r.linkKey)
+        .map(async (r) => {
+          r.lineName = (await lineDisplayName(r.userId as string, r.linkKey as string, now).catch(() => null)) ?? undefined
+        }),
+    )
   }
   return out
 }
 
-const publicCheck = ({ patientId, sendable, block, detail, lastSentOn }: Resolved): FollowupCheck => ({
+const publicCheck = ({ patientId, sendable, block, detail, lastSentOn, lineName }: Resolved): FollowupCheck => ({
   patientId,
   sendable,
   ...(block ? { block } : {}),
   ...(detail ? { detail } : {}),
   ...(lastSentOn ? { lastSentOn } : {}),
+  ...(lineName ? { lineName } : {}),
 })
 
 /** 画面の一覧の方を、送ってよいか確かめる（送らない） */
 export async function checkFollowupPeople(people: FollowupPerson[], now = new Date()): Promise<FollowupCheck[]> {
-  return (await resolvePeople(people.slice(0, 300), now)).map(publicCheck)
+  return (await resolvePeople(people.slice(0, 300), now, true)).map(publicCheck)
 }
 
 /** 今日送った数（1日の上限のため） */
@@ -211,9 +225,17 @@ export async function sendFollowups(people: FollowupPerson[], template: string, 
   const resolved = await resolvePeople(people, now)
   const log = await getFollowupLog()
   let left = FOLLOWUP_MAX_PER_DAY - sentTodayCount(log, today)
+  // 公式LINE の残りの通数（予約の確定・前日のお知らせのために残す。2026-11-30。lib/line-budget.ts）
+  const { canSendLine, noteLineSent } = await import('./line-budget-server')
+  const budget = await canSendLine('followup', now)
   const result: FollowupSendResult = { sent: 0, skipped: 0, failed: 0, results: [] }
   const seen = new Set<string>()
   for (const r of resolved) {
+    if (!budget.allow) {
+      result.skipped += 1
+      result.results.push({ ...publicCheck(r), ok: false, error: `${budget.reason ?? '公式LINE の通数が足りません'}（チャット画面からなら、通数を使わずにお送りできます）` })
+      continue
+    }
     if (!r.sendable || !r.userId || seen.has(r.userId)) {
       // 同じ LINE（ご家族で1つの LINE）へは、1回の承認で1通だけ
       result.skipped += 1
@@ -231,8 +253,9 @@ export async function sendFollowups(people: FollowupPerson[], template: string, 
     const sentResult = await push(r.userId, followupText(template, name), FOLLOWUP_QUICK_REPLY)
     if (sentResult.ok) await noteLinePush(r.userId, 'followup')
     const at = new Date().toISOString()
-    log.recent.unshift({ at, name, ok: sentResult.ok, ...(sentResult.error ? { error: sentResult.error.slice(0, 120) } : {}) })
+    log.recent.unshift({ at, name, ok: sentResult.ok, via: 'line', ...(sentResult.error ? { error: sentResult.error.slice(0, 120) } : {}) })
     if (sentResult.ok) {
+      await noteLineSent().catch(() => undefined)
       left -= 1
       result.sent += 1
       log.sent[r.patientId] = [today, ...(log.sent[r.patientId] ?? [])].slice(0, 5)
@@ -247,6 +270,52 @@ export async function sendFollowups(people: FollowupPerson[], template: string, 
   await kvSet(LOG_KEY, log)
   await recordAudit({ role: 'admin', action: 'ご来院が空いている方へ LINE', target: `${result.sent}人に送信`, detail: `選んだ ${people.length}人・送らなかった ${result.skipped}人・失敗 ${result.failed}人` })
   return result
+}
+
+/**
+ * 公式LINE の「チャット」一覧を開くアドレス（通数を使わずに人が送るため）。
+ *
+ * 2026-12-01：チャット画面の ID は Messaging API の ID と別物で、その方のトークを直接開くリンクは作れない
+ * （line-chat-link-server.ts）。そこで一覧を開き、画面でコピーした「LINE の表示名」を検索欄に貼ってもらう。
+ */
+export async function followupChatUrl(): Promise<{ url: string } | { error: string }> {
+  const { chatListUrl } = await import('./line-chat-link-server')
+  return { url: await chatListUrl() }
+}
+
+/**
+ * チャット画面から人が送った分を記録する（送信はしない。通数も使わない。2026-11-30）。
+ * 60日に1回の決まり・最近のご連絡の一覧は、LINE で送ったときと同じように残す。
+ */
+export async function recordFollowupChatSent(people: FollowupPerson[], now = new Date()): Promise<{ recorded: number; skipped: number }> {
+  if (people.length === 0) throw new Error('記録する方が選ばれていません')
+  if (people.length > FOLLOWUP_MAX_PER_SEND) throw new Error(`1回に記録できるのは${FOLLOWUP_MAX_PER_SEND}人までです`)
+  const today = jstDate(now)
+  const resolved = await resolvePeople(people, now)
+  const log = await getFollowupLog()
+  let recorded = 0
+  let skipped = 0
+  for (const r of resolved) {
+    // 送ってよい方でなければ記録しない（カルテがちがう・配信停止など）
+    if (!r.sendable) {
+      skipped += 1
+      continue
+    }
+    const name = r.linkName ?? people.find((p) => p.patientId === r.patientId)?.name ?? ''
+    log.recent.unshift({ at: new Date().toISOString(), name, ok: true, via: 'chat' })
+    log.sent[r.patientId] = [today, ...(log.sent[r.patientId] ?? [])].slice(0, 5)
+    recorded += 1
+  }
+  log.recent = log.recent.slice(0, 200)
+  await kvSet(LOG_KEY, log)
+  if (recorded > 0) await recordRun({ automation: 'followup', result: 'sent', note: 'ご来院が空いている方へのご連絡（チャットから。通数を使っていません）' })
+  await recordAudit({
+    role: 'admin',
+    action: 'ご来院が空いている方へ チャット',
+    target: `${recorded}人を記録`,
+    detail: `選んだ ${people.length}人・記録しなかった ${skipped}人（通数は使っていません）`,
+  })
+  return { recorded, skipped }
 }
 
 /** 院長の LINE へ見本を送る（文の確認用。患者さんには送らない） */

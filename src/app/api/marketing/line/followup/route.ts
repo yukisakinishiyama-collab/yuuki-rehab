@@ -16,7 +16,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/marketing/auth'
 import { DEFAULT_FOLLOWUP_TEMPLATE, FOLLOWUP_MAX_PER_DAY, FOLLOWUP_MAX_PER_SEND, FOLLOWUP_REPEAT_DAYS, followupFooter } from '@/lib/followup-line'
 import { FOLLOWUP_REQUEST_HOURS, FOLLOWUP_REQUEST_MAX } from '@/lib/followup-approval'
-import { checkFollowupPeople, getFollowupLog, sendFollowupSample, type FollowupPerson } from '@/lib/marketing/followup-line-server'
+import { checkFollowupPeople, getFollowupLog, recordFollowupChatSent, sendFollowupSample, type FollowupPerson } from '@/lib/marketing/followup-line-server'
+import { getLineBudget } from '@/lib/marketing/line-budget-server'
 import { createFollowupRequest, getFollowupSettings, saveFollowupSettings } from '@/lib/marketing/followup-approval-server'
 
 export const dynamic = 'force-dynamic'
@@ -34,13 +35,15 @@ function readPeople(value: unknown, max: number): FollowupPerson[] {
 export async function GET(request: NextRequest) {
   const denied = requireAdmin(request)
   if (denied) return denied
-  const [log, settings] = await Promise.all([getFollowupLog(), getFollowupSettings()])
+  const [log, settings, budget] = await Promise.all([getFollowupLog(), getFollowupSettings(), getLineBudget().catch(() => ({ limit: null, used: null }))])
   return NextResponse.json({
     ok: true,
     settings: { weekly: settings.weekly, minDays: settings.minDays, template: settings.template },
     defaultTemplate: DEFAULT_FOLLOWUP_TEMPLATE,
     footer: followupFooter(),
     recent: log.recent.slice(0, 30),
+    // 今月の公式LINE の通数（チャットから送れば使わない。2026-11-30）
+    budget: { limit: budget.limit, used: budget.used, remaining: budget.limit !== null && budget.used !== null ? Math.max(0, budget.limit - budget.used) : null },
     limits: { perRequest: FOLLOWUP_REQUEST_MAX, requestHours: FOLLOWUP_REQUEST_HOURS, perSend: FOLLOWUP_MAX_PER_SEND, perDay: FOLLOWUP_MAX_PER_DAY, repeatDays: FOLLOWUP_REPEAT_DAYS },
     lineConfigured: Boolean(process.env.LINE_CHANNEL_ACCESS_TOKEN && process.env.RESERVATION_NOTIFY_SECRET),
   })
@@ -59,6 +62,11 @@ export async function POST(request: NextRequest) {
   try {
     if (body.action === 'check') {
       return NextResponse.json({ ok: true, checks: await checkFollowupPeople(readPeople(body.people, 300)) })
+    }
+    if (body.action === 'chat-sent') {
+      // 公式LINE の「チャット」画面から人が送った分を記録する（送信はしない・通数も使わない。2026-11-30）
+      const r = await recordFollowupChatSent(readPeople(body.people, FOLLOWUP_MAX_PER_SEND))
+      return NextResponse.json({ ok: true, recorded: r.recorded, skipped: r.skipped })
     }
     if (body.action === 'sample') {
       const r = await sendFollowupSample(template)

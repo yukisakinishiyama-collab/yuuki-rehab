@@ -2,9 +2,10 @@
  * 投稿ジョブを1件実行する（サーバー専用）
  *
  * 定期実行（/api/marketing/jobs/run）と、キャンセルのストーリーをすぐ出すとき（cancel-story-server.ts）の両方から使う。
- * 二重実行を防ぐため、pending → processing に移せたジョブだけを実行する。
+ * 二重実行を防ぐため、pending → processing に移せたジョブだけを実行する（jobs-store-server の claimJob。
+ * 定期実行が重なっても、移せるのは片方だけ）。
  */
-import { recordAttempt, updateJob, type PublishJob } from './jobs-store-server'
+import { claimJob, recordAttempt, updateJob, type PublishJob } from './jobs-store-server'
 import { publishToChannel, type PublishOutcome } from './publishers'
 
 export type JobRunResult =
@@ -12,10 +13,9 @@ export type JobRunResult =
   | { ran: true; outcome: 'published' | 'action_required' | 'skipped' | 'retry_scheduled' | 'waiting'; job: PublishJob | null; detail?: PublishOutcome }
 
 export async function runOneJob(job: PublishJob): Promise<JobRunResult> {
-  const locked = await updateJob(job.id, (j) => {
-    if (j.status === 'pending') j.status = 'processing'
-  })
-  if (!locked || locked.status !== 'processing') return { ran: false }
+  // pending → processing に移せたときだけ出す（ほかの実行が先に取っていたら、何もしない）
+  const locked = await claimJob(job.id)
+  if (!locked) return { ran: false }
 
   try {
     const outcome = await publishToChannel(locked.channel, locked.content, { jobKey: locked.idempotencyKey })

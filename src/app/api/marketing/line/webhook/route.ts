@@ -15,6 +15,7 @@ import { advanceScenario, type EngineInput } from '@/lib/marketing/line-scenario
 import { getContact, saveContact } from '@/lib/marketing/line-store-server'
 import { recordEvent } from '@/lib/marketing/analytics-store-server'
 import type { BotReply, LineChatMessage } from '@/lib/marketing/line-types'
+import { parseDeviceCheck } from '@/lib/marketing/device-verify'
 import { isOwnerLineUser, replyOwner } from '@/lib/marketing/owner-notify'
 import { FOLLOWUP_POSTBACK_PREFIX } from '@/lib/followup-approval'
 import { noticeSettingsReply, parseNoticeSettings } from '@/lib/line-block-guard'
@@ -286,6 +287,20 @@ export async function POST(request: NextRequest) {
             await replyToLine(replyToken, [
               { type: 'text', text: `あなたのLINE userIdはこちらです（予約通知の送信先に設定します）：\n${userId}` },
             ])
+          }
+          continue
+        }
+        // 院長が「端末確認」と送ったら、確認待ちの端末（2段階認証）のコードを返す。
+        // 院長の LINE からのときだけ（ほかの人が同じ言葉を送っても、ふつうの会話として扱う）。返信なので通数に数えない
+        if (isOwnerLineUser(userId) && parseDeviceCheck(message.text ?? '')) {
+          const replyToken = event.replyToken as string | undefined
+          try {
+            const { ownerPendingReply } = await import('@/lib/marketing/device-verify-server')
+            const text = await ownerPendingReply()
+            if (replyToken) await replyOwner(replyToken, [text])
+          } catch (error) {
+            console.error('端末の確認コードの返事に失敗:', error instanceof Error ? error.message : error)
+            if (replyToken) await replyOwner(replyToken, ['端末の確認コードを用意できませんでした。少し待ってから、もう一度「端末確認」と送ってください。'])
           }
           continue
         }

@@ -3,16 +3,16 @@ import Header from '@/components/site/Header'
 import Footer from '@/components/site/Footer'
 import LineFloatButton from '@/components/site/LineFloatButton'
 import JsonLd from '@/components/site/JsonLd'
-import { SITE_URL, medicalClinicJsonLd } from '@/lib/site/seo'
+import { CLINIC_DESCRIPTION, SITE_URL, medicalClinicJsonLd } from '@/lib/site/seo'
 
 export const metadata: Metadata = {
   // 相対パスの OG/canonical を絶対URLへ解決する基準
   metadataBase: new URL(SITE_URL),
   title: {
-    default: 'ゆうき整骨院｜下関のスポーツ障害・術前術後リハビリ専門整骨院',
+    default: 'ゆうき整骨院（下関市彦島）｜スポーツのケガ・手術前後のリハビリの相談',
     template: '%s｜ゆうき整骨院',
   },
-  description: '山口県下関市のゆうき整骨院。スポーツ障害・術前術後リハビリ・競技復帰に特化。運動療法・動作改善を重視した医学的根拠に基づく施術。ACL術後、オスグッド、股関節痛など対応。',
+  description: CLINIC_DESCRIPTION,
   keywords: ['下関 整骨院', '下関 スポーツ障害', '下関 リハビリ', '下関 術後リハビリ', '下関 術前リハビリ', '下関 プレハビリテーション', 'ゆうき整骨院', '下関 ACL', '下関 オスグッド', '下関 股関節痛'],
   openGraph: {
     siteName: 'ゆうき整骨院',

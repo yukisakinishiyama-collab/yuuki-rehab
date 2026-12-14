@@ -44,8 +44,8 @@ const ibmPlexMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "ゆうき整骨院｜下関のスポーツ障害・術前術後リハビリ専門整骨院",
-  description: "山口県下関市のゆうき整骨院。スポーツ障害・術前術後リハビリ・競技復帰に特化した運動療法型整骨院。",
+  title: "ゆうき整骨院（下関市彦島）",
+  description: "山口県下関市彦島のゆうき整骨院。スポーツのケガ、成長期のスポーツ障害、手術前後のリハビリ、交通事故のケガの相談に対応します。",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,

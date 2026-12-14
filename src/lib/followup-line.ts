@@ -106,6 +106,11 @@ export interface FollowupCheck {
   detail?: string
   /** いちばん最近、このご連絡を送った日（YYYY-MM-DD） */
   lastSentOn?: string
+  /**
+   * その方の「LINE の表示名」（2026-12-01）。チャット一覧の検索欄に貼って探すために出す。
+   * カルテのお名前とちがうことが多い（ニックネームなど）。取れなかったときは入らない
+   */
+  lineName?: string
 }
 
 /** 前に送った日から、もう送ってよいか */
