@@ -209,7 +209,11 @@ await test('通しで：前日にLINEで見本→念押し→承認→Buffer で
     const jstToday = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)
     const dow = new Date(`${jstToday}T00:00:00Z`).getUTCDay()
     const add = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10)
-    const week = add(jstToday, ((8 - dow) % 7) || 7)
+    // 年末年始（12/29〜1/3）は動画を出さない決まり（isYearEndBreak）。ためす週・その次の週の水曜がそこにかかるときは、先の週でためす
+    // （12月の半ばに走らせると「来週の次の週」が年末にかかり、予定が空になってテストだけが落ちていた。2026-12-14）
+    const inYearEnd = (d) => d.slice(5, 10) >= '12-29' || d.slice(5, 10) <= '01-03'
+    let week = add(jstToday, ((8 - dow) % 7) || 7)
+    while (inYearEnd(add(week, 2)) || inYearEnd(add(week, 9))) week = add(week, 7)
     const slot = `${add(week, 2)}T13:30`
     const at = (local) => new Date(Date.parse(`${local}:00Z`) - 9 * 3600e3) // 日本時間 → Date
 

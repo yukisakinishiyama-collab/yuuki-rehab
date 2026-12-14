@@ -115,6 +115,15 @@ async function run(request: NextRequest) {
     console.error('ご連絡の承認の処理に失敗:', error instanceof Error ? error.message : error)
   }
 
+  // 毎週月曜の朝、院長の LINE へ「今週の集客の数字」（数字だけ・院長だけ。2026-11-30 週次点検で決めた）
+  let weeklyNumbers: unknown = null
+  try {
+    const { sendWeeklyNumbers } = await import('@/lib/marketing/weekly-numbers-server')
+    weeklyNumbers = await sendWeeklyNumbers()
+  } catch (error) {
+    console.error('今週の集客の数字の送信に失敗:', error instanceof Error ? error.message : error)
+  }
+
   // 見張り：予約システムの毎朝の依頼が届いていなければ、院長のLINEへ1日1回（2026-11-25。許可が外れて止まったことに気づけるように）
   let reminderHeartbeat: unknown = null
   try {
@@ -171,7 +180,7 @@ async function run(request: NextRequest) {
     storeCheck = await kvStoreSelfCheck()
   }
 
-  return { ok: true, mode: 'full' as const, by, processed: results.length, results, storeCheck, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, reminderHeartbeat, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
+  return { ok: true, mode: 'full' as const, by, processed: results.length, results, storeCheck, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, weeklyNumbers, reminderHeartbeat, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
 }
 
 export async function GET(request: NextRequest) {
