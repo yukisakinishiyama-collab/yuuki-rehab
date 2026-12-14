@@ -11,6 +11,7 @@
 import { matchLinkForPlan, matchLinkForReservation, type MatchKarte, type MatchLink } from '@/lib/line-link-match'
 import { normalizeCommand } from '@/lib/marketing/consent'
 import { addDaysYmd } from '@/lib/reeval/schedule'
+import { changeLastDayLabel, onlineChangeOpen } from '@/lib/reservation-change-rule'
 import { formatDateJa, safeChangeUrl, safeName, safeReservationNo } from '@/lib/reservation-message'
 import { VISIT_PLAN_TIME_TEXT } from '@/lib/visit-plan-message'
 
@@ -145,6 +146,8 @@ export interface CheckTextOptions {
   phone: string
   /** 予約ページ（LINE の中で開く） */
   reserveUrl: string
+  /** いまの時刻（テスト用。無ければ今） */
+  now?: Date
 }
 
 /** 返事の文（2026-11-25 院長に見本を見せて決めた） */
@@ -186,14 +189,23 @@ export function reservationCheckText(reply: CheckReply, opts: CheckTextOptions):
   // 時間の予約の方 → 来院予定だけの方 の順
   const names = [...new Set([...shown.map((i) => i.name), ...plans.map((p) => p.name)])]
   const lines: string[] = []
+  const now = opts.now ?? new Date()
+  let anyOpen = false
   if (names.length === 1) lines.push(`${names[0]} 様`, '')
   lines.push(`${opts.clinicName}です。これからの${plans.length > 0 ? 'ご予約・ご来院の予定' : 'ご予約'}は、次のとおりです。`)
   for (const name of names) {
     if (names.length > 1) lines.push('', `■ ${name} 様`)
     for (const item of shown.filter((i) => i.name === name)) {
-      const url = safeChangeUrl(reply.changeUrls?.[item.reservationNo])
       lines.push('', `📅 ${formatDateJa(item.date)} ${item.time}〜`, `🎫 予約番号：${item.reservationNo}`)
-      if (url) lines.push('日時の変更・キャンセルは、こちらから（入力はいりません）', url)
+      // ネットでの変更・キャンセルは、ご予約日の2日前まで（lib/reservation-change-rule.ts）。
+      // 締め切りを過ぎた予約（前日・当日）には、リンクを出さず、お電話を案内する
+      if (!onlineChangeOpen(item.date, now)) {
+        lines.push(`このご予約の変更・キャンセルは、お電話（${opts.phone}）でお願いします。`)
+        continue
+      }
+      anyOpen = true
+      const url = safeChangeUrl(reply.changeUrls?.[item.reservationNo])
+      if (url) lines.push(`日時の変更・キャンセルは、${changeLastDayLabel(item.date, now)}まで、こちらから（入力はいりません）`, url)
     }
     // 時間を決めない来院予定（予約番号・変更のリンクは無い。変更はトーク・お電話で）
     for (const plan of plans.filter((p) => p.name === name)) {
@@ -201,6 +213,7 @@ export function reservationCheckText(reply: CheckReply, opts: CheckTextOptions):
     }
   }
   if (rest > 0) lines.push('', `ほかに ${rest} 件のご予約があります。`)
-  lines.push('', contact)
+  // どの予約も締め切りを過ぎている（お電話の案内だけ）なら、「このトークでも」は付けない
+  if (anyOpen || plans.length > 0) lines.push('', contact)
   return lines.join('\n')
 }

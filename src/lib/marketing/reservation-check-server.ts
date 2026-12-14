@@ -123,5 +123,7 @@ export async function answerReservationCheck(userId: string, now = new Date()): 
     clinicName: DEFAULT_CLINIC_PROFILE.name,
     phone: DEFAULT_CLINIC_PROFILE.phone,
     reserveUrl: LIFF_RESERVE_URL,
+    // ネットでの変更・キャンセルの締め切り（2日前まで）を、同じ「いま」で数える
+    now,
   })
 }
