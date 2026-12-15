@@ -70,7 +70,10 @@ function toggleCalledMark(no: string): Record<string, string> {
   return next
 }
 
-type Loaded = { kind: 'nokey' } | { kind: 'error'; message: string } | { kind: 'ok'; rows: ReachRow[]; mode: RemindMode }
+/** LINE のお知らせが送れていないとき（通数切れなど。lib/line-delivery.ts。数と決まった文だけ） */
+type Delivery = { kind: 'quota' | 'failed'; title: string; text: string } | null
+
+type Loaded = { kind: 'nokey' } | { kind: 'error'; message: string } | { kind: 'ok'; rows: ReachRow[]; mode: RemindMode; delivery: Delivery }
 
 async function load(): Promise<Loaded> {
   const key = localStorage.getItem(FEED_KEY_STORAGE) || ''
@@ -82,10 +85,11 @@ async function load(): Promise<Loaded> {
     ])
     const feed = (await feedRes.json().catch(() => null)) as Feed | null
     if (!feed?.ok) return { kind: 'error', message: feed?.error ? `予約を読み込めませんでした（${feed.error}）` : '予約を読み込めませんでした' }
-    const m = modeRes ? ((await modeRes.json().catch(() => null)) as { mode?: string } | null) : null
+    const m = modeRes ? ((await modeRes.json().catch(() => null)) as { mode?: string; delivery?: Delivery } | null) : null
     const mode: RemindMode = m?.mode === 'on' || m?.mode === 'test' || m?.mode === 'off' ? m.mode : 'unknown'
     const rows = (feed.days ?? []).flatMap((d) => d.rows.map((r) => ({ ...r, date: d.date })))
-    return { kind: 'ok', rows, mode }
+    const delivery: Delivery = m?.delivery && typeof m.delivery.title === 'string' && typeof m.delivery.text === 'string' ? m.delivery : null
+    return { kind: 'ok', rows, mode, delivery }
   } catch {
     return { kind: 'error', message: '予約を読み込めませんでした' }
   }
@@ -95,6 +99,7 @@ export default function ReminderReachPanel() {
   const { links } = useLineLinks()
   const [rows, setRows] = useState<ReachRow[] | null>(null)
   const [mode, setMode] = useState<RemindMode>('unknown')
+  const [delivery, setDelivery] = useState<Delivery>(null)
   const [noKey, setNoKey] = useState(false)
   const [error, setError] = useState('')
   const [patients, setPatients] = useState<Patient[]>([])
@@ -112,6 +117,7 @@ export default function ReminderReachPanel() {
         setCalled(readCalled())
         setRows(r.rows)
         setMode(r.mode)
+        setDelivery(r.delivery)
         setError('')
       })
   }, [])
@@ -203,6 +209,12 @@ export default function ReminderReachPanel() {
   const n = nowLocal()
   return (
     <Panel title="前日のお知らせが届かない方" icon={BellOff}>
+      {delivery && (
+        <div role="alert" className="mb-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900">
+          <p className="font-bold">{delivery.title}</p>
+          <p className="mt-1 leading-relaxed">{delivery.text}</p>
+        </div>
+      )}
       {error && <p className="text-sm text-red-700">{error}</p>}
       {!error && !summary && <p className="text-sm text-slate-500">読み込んでいます…</p>}
       {summary && (
@@ -234,7 +246,7 @@ export default function ReminderReachPanel() {
             <section>
               <h3 className="text-sm font-bold text-slate-700">今日来られる方で、お知らせが届く手段が無い方</h3>
               <p className="mt-1 text-sm text-slate-700">
-                受付で LINE 連携をすすめてください（お名前を押してカルテの「公式LINE」→「QRコードでLINEと結びつける」）。次の予約から前日のお知らせが届きます。
+                受付で LINE 連携をすすめてください（お名前を押してカルテの「公式LINE」→「QRコードでLINEと結びつける」。院内の LINE のご案内のQRから友だち追加して、メニューの「カルテ連携」でも結びつけられます）。次の予約から前日のお知らせが届きます。
               </p>
               <ul className="mt-2 space-y-2">{summary.todayNoRoute.map((i) => row(i, {}))}</ul>
             </section>

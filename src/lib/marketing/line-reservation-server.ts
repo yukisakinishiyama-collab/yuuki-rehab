@@ -40,6 +40,7 @@ import { getRule, markSent } from './automation-store-server'
 import { dedupeMark, pushToPatient, type PushResult } from './patient-line-push-server'
 import { jstTomorrow, patientChangeText, patientConfirmText, patientRemindText } from '@/lib/reservation-message'
 import { reservationChangeUrl } from '@/lib/reservation-change-link'
+import { addRemindResults, deliveryAlertText, emptyRemindStat, lineDeliveryProblem, type DeliveryProblem, type RemindDayStat } from '@/lib/line-delivery'
 
 const RSV_PREFIX = 'linersv:'
 const SENT_PREFIX = 'linesent:'
@@ -309,7 +310,51 @@ export async function remindLinkedReservations(
       note: r.reason ?? r.result,
     })
   }
+  // 送れた数・送れなかった数を、その日の記録に足す（数だけ。2026-12-15＝通数切れで4日届かなかったのに気づけなかった）
+  try {
+    const prev = (await kvGet<RemindDayStat>(remindStatKey(date))) ?? emptyRemindStat(date)
+    await kvSet(remindStatKey(date), addRemindResults(prev, results, now.toISOString()))
+  } catch (error) {
+    console.error('前日のお知らせの記録に失敗:', error instanceof Error ? error.message : error)
+  }
   return results
+}
+
+/** 前日のお知らせの、その日（予約の日）の記録（linesent:_remindstat:<予約の日>。数だけ） */
+const remindStatKey = (date: string) => `${SENT_PREFIX}_remindstat:${date}`
+
+export async function getRemindStat(date: string): Promise<RemindDayStat | null> {
+  return DATE_RE.test(date) ? ((await kvGet<RemindDayStat>(remindStatKey(date)).catch(() => null)) ?? null) : null
+}
+
+/**
+ * いま LINE のお知らせが送れていないか（「今日」の画面と見張りで使う）。
+ * 見るのは、今月の通数（LINE から。5分覚える）と、明日のご予約の前日のお知らせの記録（今朝の分）
+ */
+export async function lineDeliveryStatus(now = new Date()): Promise<{ problem: DeliveryProblem | null }> {
+  const { getLineBudget } = await import('./line-budget-server')
+  const [budget, stat] = await Promise.all([getLineBudget(now).catch(() => null), getRemindStat(jstTomorrow(now))])
+  return { problem: lineDeliveryProblem({ budget, stat }) }
+}
+
+/** 送れていない知らせを出した日の印（linesent:_deliverywatch:<今日>） */
+const deliveryWatchKey = (today: string) => `${SENT_PREFIX}_deliverywatch:${today}`
+
+/**
+ * 9. 見張り：LINE のお知らせが送れていない（通数切れ・明日の分が1件も届いていない）→ 院長へ1日1回（投稿ジョブの定期実行から）
+ * 知らせは、メールの設定があればメールで、無ければ LINE で（通数切れのときは届かない。だから「今日」の画面にも出す）。
+ * 届かなかったら印を付けず、次の回にもう一度（通数が足りないあいだは LINE に送りにいかない＝notifyOwner が止める）
+ */
+export async function watchLineDelivery(now = new Date()): Promise<{ ok: boolean; alerted: boolean; kind?: DeliveryProblem['kind']; reason?: string }> {
+  const { date: today, hour } = jstParts(now)
+  if (hour < REMIND_FROM_HOUR || hour >= REMIND_TO_HOUR) return { ok: true, alerted: false, reason: '見る時間外' }
+  const { problem } = await lineDeliveryStatus(now)
+  if (!problem) return { ok: true, alerted: false }
+  if (await kvGet(deliveryWatchKey(today))) return { ok: false, alerted: false, kind: problem.kind, reason: '今日は知らせ済み' }
+  const { notifyOwner } = await import('./owner-notify')
+  const r = await notifyOwner([deliveryAlertText(problem)])
+  if (r.delivered) await kvSet(deliveryWatchKey(today), { at: now.toISOString(), kind: problem.kind })
+  return { ok: false, alerted: r.delivered, kind: problem.kind, reason: r.delivered ? undefined : r.reason }
 }
 
 /** 見張りの知らせを出した日の印（linesent:_remindwatch:<今日>） */

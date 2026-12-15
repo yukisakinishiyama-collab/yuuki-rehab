@@ -133,6 +133,16 @@ async function run(request: NextRequest) {
     console.error('予約システムの見張りに失敗:', error instanceof Error ? error.message : error)
   }
 
+  // 見張り：LINE のお知らせが送れていない（通数切れ・明日の前日のお知らせが1件も届かない）→ 院長へ1日1回（2026-12-15。
+  // 12/11〜12/14 に通数切れで前日のお知らせが届かず、だれも気づけなかった。画面＝「今日」にも出す）
+  let lineDelivery: unknown = null
+  try {
+    const { watchLineDelivery } = await import('@/lib/marketing/line-reservation-server')
+    lineDelivery = await watchLineDelivery()
+  } catch (error) {
+    console.error('LINE のお知らせの見張りに失敗:', error instanceof Error ? error.message : error)
+  }
+
   // YouTube・TikTok の動画：投稿の前日に、見本の動画と「承認して投稿」ボタンを院長のLINEへ（見本は1回に1本まで作る）
   let approvals: unknown = null
   try {
@@ -180,7 +190,7 @@ async function run(request: NextRequest) {
     storeCheck = await kvStoreSelfCheck()
   }
 
-  return { ok: true, mode: 'full' as const, by, processed: results.length, results, storeCheck, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, weeklyNumbers, reminderHeartbeat, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
+  return { ok: true, mode: 'full' as const, by, processed: results.length, results, storeCheck, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, weeklyNumbers, reminderHeartbeat, lineDelivery, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
 }
 
 export async function GET(request: NextRequest) {

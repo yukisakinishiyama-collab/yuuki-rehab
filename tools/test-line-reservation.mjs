@@ -323,6 +323,9 @@ try {
     const again = await rsv.remindLinkedReservations({ date: TOMORROW, rows: [{ reservationNo: 'S100', name: '山田花子', phone: '09011112222', time: '10:00' }] }, { now: at(8) })
     assert.deepEqual([again[0].delivered, again[0].result], [true, 'duplicate'])
     assert.equal(pushes.length, before + 1)
+    // 送れた数・送れなかった数を、その日の記録に（数だけ。2026-12-15＝通数切れに気づけるように）
+    const stat = await rsv.getRemindStat(TOMORROW)
+    assert.deepEqual([stat.linked, stat.delivered, stat.failed, stat.quota], [3, 2, 0, 0])
     // 予約システムが送った日は、控えからは送らない（控えだけに残った S900 に間違って送らない）
     const backup = await rsv.runLineReminders(at(11))
     assert.equal(backup.sent, 0)
