@@ -14,6 +14,7 @@
  * - 一覧は、この端末のカルテ（SOAP・来院記録・NOAH の最終来院）に、予約の表の過去60日の分と、来院予定の「来院した」を足して作る
  * - 送ってよいか（LINE 連携・配信停止・これからの予約や来院予定・前に送った日）は、サーバーが確かめる（/api/marketing/line/followup）
  * - 決まりは lib/followup-line.ts、サーバーは lib/marketing/followup-line-server.ts
+ * - 2026-12-15：送った方のその後（ご予約・ご来院があったか）を「ご連絡のあと」に出す（followupOutcomes。予約の表は60日前〜13日先）
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -27,10 +28,13 @@ import {
   FOLLOWUP_BLOCK_TEXT,
   FOLLOWUP_DEFAULT_DAYS,
   FOLLOWUP_MAX_GAP_DAYS,
+  FOLLOWUP_OUTCOME_DAYS,
+  FOLLOWUP_OUTCOME_WAIT_DAYS,
   FOLLOWUP_PERIODS,
   FOLLOWUP_REPEAT_DAYS,
   FOLLOWUP_TEMPLATE_MAX,
   followupCandidates,
+  followupOutcomes,
   followupTemplateProblem,
   followupText,
   latestVisitDates,
@@ -69,7 +73,10 @@ export default function FollowupLinePage() {
   const { isAdmin } = useMarketingRole()
   const today = jstToday()
   const [minDays, setMinDays] = useState<number>(FOLLOWUP_DEFAULT_DAYS)
-  const [base, setBase] = useState<{ people: Array<{ id: string; name: string; phone: string; visits: number }>; last: Map<string, string> } | null>(null)
+  const [base, setBase] = useState<{ people: Array<{ id: string; name: string; phone: string; visits: number; lastVisit: string | null }>; last: Map<string, string> } | null>(null)
+  // 予約の表の行（60日前〜13日先。ご連絡のあとの数に使う）と、カルテの ID ごとの、いちばん新しいご連絡の日
+  const [feedRows, setFeedRows] = useState<PastReservation[]>([])
+  const [sentOn, setSentOn] = useState<Record<string, string> | null>(null)
   const [feedNote, setFeedNote] = useState('')
   const [checks, setChecks] = useState<Map<string, FollowupCheck> | null>(null)
   const [checkError, setCheckError] = useState('')
@@ -90,9 +97,10 @@ export default function FollowupLinePage() {
   const loadSettings = useCallback(() => {
     fetch('/api/marketing/line/followup', { cache: 'no-store' })
       .then((r) => r.json())
-      .then((d: { ok?: boolean; recent?: typeof recent; settings?: Settings; budget?: Budget }) => {
+      .then((d: { ok?: boolean; recent?: typeof recent; settings?: Settings; budget?: Budget; sentOn?: Record<string, string> }) => {
         if (!d.ok) return
         setRecent(d.recent ?? [])
+        setSentOn(d.sentOn ?? {})
         setBudget(d.budget ?? null)
         // 保存してある設定（日数・文・毎週のお願い）を、最初の1回だけ画面に入れる
         if (d.settings) {
@@ -139,11 +147,13 @@ export default function FollowupLinePage() {
         build([])
       })
     } else {
-      fetch(`/api/yoyaku/feed?key=${encodeURIComponent(key)}&days=1&back=60`, { cache: 'no-store' })
+      fetch(`/api/yoyaku/feed?key=${encodeURIComponent(key)}&days=14&back=60`, { cache: 'no-store' })
         .then((r) => r.json())
         .then((d: Feed) => {
           if (!d.ok) throw new Error('feed')
-          build((d.days ?? []).filter((day) => day.date < today).flatMap((day) => day.rows.map((r) => ({ date: day.date, name: r.name, phone: r.phone, status: r.status }))))
+          const all = (d.days ?? []).flatMap((day) => day.rows.map((r) => ({ date: day.date, name: r.name, phone: r.phone, status: r.status })))
+          if (alive) setFeedRows(all)
+          build(all.filter((r) => r.date < today))
         })
         .catch(() => {
           if (alive) setFeedNote('予約システムから読めなかったため、「最後のご来院」はカルテの記録だけで見ています。')
@@ -155,6 +165,9 @@ export default function FollowupLinePage() {
       alive = false
     }
   }, [isAdmin, today, loadSettings])
+
+  // ご連絡のあと（ご予約・ご来院があったか）。この端末のカルテと予約の表で見る
+  const outcomes = useMemo(() => (base && sentOn ? followupOutcomes(sentOn, base.people, feedRows, getVisitPlans(), today) : null), [base, sentOn, feedRows, today])
 
   const candidates = useMemo<FollowupCandidate[]>(() => (base ? followupCandidates(base.people, base.last, today, minDays) : []), [base, today, minDays])
   const tooOld = useMemo(() => {
@@ -574,6 +587,41 @@ export default function FollowupLinePage() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      <section className={card} aria-labelledby="followup-after-h">
+        <h2 id="followup-after-h" className="font-bold text-slate-900">
+          ご連絡のあと（この{FOLLOWUP_OUTCOME_DAYS}日に送った方）
+        </h2>
+        {!outcomes ? (
+          <p className="mt-2 text-sm text-slate-500">読み込んでいます…</p>
+        ) : outcomes.total === 0 ? (
+          <p className="mt-2 text-sm text-slate-500">まだ数える方がいません（この端末にカルテがある方だけを数えます）。</p>
+        ) : (
+          <>
+            <p className="mt-2 text-sm text-slate-800">
+              送った {outcomes.total}人のうち、そのあとご予約・ご来院があった方 <b>{outcomes.returned}人</b>
+              <span className="text-slate-600">
+                （様子を見ている方 {outcomes.waiting}人・まだの方 {outcomes.notYet}人）
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              予約の表（60日前〜13日先・キャンセル以外）・来院予定・この端末のカルテで見ています。送ってから{FOLLOWUP_OUTCOME_WAIT_DAYS}日たつまでは「様子を見ている」に入れます。
+            </p>
+            <ul className="mt-2 divide-y divide-slate-100 text-sm">
+              {outcomes.list.slice(0, 40).map((o) => (
+                <li key={o.patientId} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-1.5">
+                  <span className="text-slate-800">
+                    {o.name} 様<span className="ml-2 text-xs text-slate-500">ご連絡 {md(o.sentOn)}</span>
+                  </span>
+                  <span className={cn('text-xs', o.nextOn ? 'font-bold text-teal-800' : 'text-slate-500')}>
+                    {o.nextOn ? `${md(o.nextOn)} にご予約・ご来院` : o.waiting ? '様子を見ている' : 'まだ'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </section>
     </div>

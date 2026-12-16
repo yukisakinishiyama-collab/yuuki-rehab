@@ -89,4 +89,46 @@ test('送り先は院長の LINE だけ（患者さんへは送らない）・�
   assert.match(read('src/app/api/marketing/jobs/run/route.ts'), /sendWeeklyNumbers\(\)/)
 })
 
+const line = {
+  friends: { followers: 319, blocks: 12, before: { followers: 315, blocks: 11 } },
+  budget: { limit: 5000, used: 215 },
+  remind: { linked: 40, delivered: 40, failed: 0, quota: 0, days: 6 },
+  followup: { line: 2, chat: 1 },
+}
+
+test('公式LINE：友だち・ブロック（7日前と）・今月の通数・前日のお知らせ・ご連絡（数だけ）', () => {
+  const text = W.weeklyNumbersText({ today: TODAY, gsc, gbp, rows, line })
+  assert.match(text, /■ 公式LINE/)
+  assert.match(text, /友だち 319（7日前 315・\+4）／ブロック 12（7日前 11・\+1）/)
+  assert.match(text, /今月の通数 215 \/ 5,000通（残り 4,785）/)
+  assert.match(text, /前日のお知らせ（この7日・LINE 連携の方）：届いた 40件/)
+  assert.ok(!/送れなかった/.test(text))
+  assert.match(text, /ご来院が空いた方へのご連絡（この7日）：LINE 2人・チャット 1人/)
+  assert.ok(text.length < 1500)
+  assert.match(W.weeklyNumbersText({ today: TODAY, gsc, gbp, rows, line: null }), /■ 公式LINE：読めませんでした/)
+})
+
+test('公式LINE の一言が先：送れなかったお知らせ → ブロックが増えた', () => {
+  const failed = { ...line, remind: { linked: 10, delivered: 6, failed: 4, quota: 4, days: 7 } }
+  assert.match(W.weeklyNumbersText({ today: TODAY, gsc, gbp, rows, line: failed }), /送れなかった 4件（うち通数切れ 4件）/)
+  assert.match(W.weeklyHint({ gsc, line: failed }), /LINE で送れなかった分があります/)
+  const blocks = { ...line, friends: { followers: 330, blocks: 15, before: { followers: 320, blocks: 11 } } }
+  assert.match(W.weeklyHint({ gsc, line: blocks }), /ブロックが増えています/)
+  assert.match(W.weeklyHint({ gsc, line }), /表示が増えています/)
+})
+
+test('送れなかった週は、同じ日のうちに1時間あけて、合わせて4回まで送り直す', () => {
+  const at = Date.parse('2026-11-30T00:05:00Z') // 9:05
+  const state = { date: TODAY, tries: 1, at: new Date(at).toISOString(), delivered: false }
+  assert.equal(W.weeklyNumbersRetryDue({ date: TODAY }, state, at + 30 * 60_000), false)
+  assert.equal(W.weeklyNumbersRetryDue({ date: TODAY }, state, at + 61 * 60_000), true)
+  assert.equal(W.weeklyNumbersRetryDue({ date: TODAY }, { ...state, delivered: true }, at + 61 * 60_000), false)
+  assert.equal(W.weeklyNumbersRetryDue({ date: TODAY }, { ...state, tries: 4 }, at + 61 * 60_000), false)
+  assert.equal(W.weeklyNumbersRetryDue({ date: '2026-12-01' }, state, at + 24 * 3_600_000), false)
+  assert.equal(W.weeklyNumbersRetryDue({ date: TODAY }, null, at), false)
+  const server = read('src/lib/marketing/weekly-numbers-server.ts')
+  assert.match(server, /weeklyNumbersRetryDue\(jst, tried, now\.getTime\(\)\)/)
+  assert.ok(!/pushToPatient|patient-line-push/i.test(server))
+})
+
 console.log(`\nweekly-numbers: ${passed} passed`)

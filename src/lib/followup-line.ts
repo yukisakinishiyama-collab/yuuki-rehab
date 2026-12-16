@@ -185,3 +185,61 @@ export function followupCandidates(
   }
   return out.sort((a, b) => a.days - b.days || a.name.localeCompare(b.name, 'ja'))
 }
+
+/**
+ * ご連絡のあと、ご予約・ご来院があったか（2026-12-15 院長「集客及び継続率をあげる政策を」。ご連絡が効いているかを数える）
+ * - 数えるのは、FOLLOWUP_OUTCOME_DAYS 日のうちに送った方（LINE・チャット。カルテの ID ごとの、いちばん新しい送った日）
+ * - 「あった」＝送った日から後の、予約の表の予約（キャンセル以外。これからの予約も）・来院予定（来なかった以外）・カルテの最後のご来院
+ * - 何も無くても、送ってから FOLLOWUP_OUTCOME_WAIT_DAYS 日たっていない方は「様子を見ている」（まだ数えない）
+ * 同じ方の見分け方は latestVisitDates と同じ（お名前が同じ・電話がどちらにもあれば電話も同じ）
+ */
+export const FOLLOWUP_OUTCOME_DAYS = 60
+export const FOLLOWUP_OUTCOME_WAIT_DAYS = 14
+
+export interface FollowupOutcome {
+  patientId: string
+  name: string
+  /** 送った日（YYYY-MM-DD） */
+  sentOn: string
+  /** 送った日から後の、いちばん早いご予約・ご来院の日（無ければ null） */
+  nextOn: string | null
+  /** まだ FOLLOWUP_OUTCOME_WAIT_DAYS 日たっていない（予約が無くても、まだ「来られなかった」とは数えない） */
+  waiting: boolean
+}
+
+const dayDiff = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000)
+
+export function followupOutcomes(
+  sentOn: Record<string, string>,
+  people: Array<{ id: string; name: string; phone: string; lastVisit: string | null }>,
+  reservations: PastReservation[],
+  plans: Array<{ patientId?: string; name?: string; date?: string; status?: string }>,
+  today: string,
+): { list: FollowupOutcome[]; total: number; returned: number; waiting: number; notYet: number } {
+  const isYmd = (d: unknown): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)
+  const rows = reservations
+    .filter((r) => r && r.status !== 'キャンセル' && isYmd(r.date))
+    .map((r) => ({ date: r.date, name: matchName(r.name), phone: matchPhone(r.phone) }))
+  const byId = new Map(people.map((p) => [p.id, p]))
+  const list: FollowupOutcome[] = []
+  for (const [patientId, sent] of Object.entries(sentOn)) {
+    if (!isYmd(sent) || sent > today || dayDiff(sent, today) > FOLLOWUP_OUTCOME_DAYS) continue
+    const p = byId.get(patientId)
+    if (!p) continue // この端末にカルテが無い方は数えない（見分けられないため）
+    const name = matchName(p.name)
+    const phone = matchPhone(p.phone)
+    const dates: string[] = []
+    if (isYmd(p.lastVisit) && p.lastVisit >= sent) dates.push(p.lastVisit)
+    if (name) for (const r of rows) if (r.name === name && (!phone || !r.phone || r.phone === phone) && r.date >= sent) dates.push(r.date)
+    for (const v of plans) {
+      if (!isYmd(v.date) || v.date < sent || v.status === 'no_show') continue
+      if (v.patientId === patientId || (!v.patientId && name && matchName(v.name) === name)) dates.push(v.date)
+    }
+    const nextOn = dates.length ? dates.sort()[0] : null
+    list.push({ patientId, name: p.name, sentOn: sent, nextOn, waiting: !nextOn && dayDiff(sent, today) < FOLLOWUP_OUTCOME_WAIT_DAYS })
+  }
+  list.sort((a, b) => b.sentOn.localeCompare(a.sentOn) || a.name.localeCompare(b.name, 'ja'))
+  const returned = list.filter((o) => o.nextOn).length
+  const waiting = list.filter((o) => o.waiting).length
+  return { list, total: list.length, returned, waiting, notYet: list.length - returned - waiting }
+}
