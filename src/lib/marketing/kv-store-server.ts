@@ -80,6 +80,56 @@ export async function kvDelete(key: string): Promise<void> {
   fileSave(db)
 }
 
+/** 中身の欄への道（data->a->>b）として、そのまま問い合わせに入れてよい形か（欄の名前の並び。1〜4段） */
+const PATH_PART_RE = /^[A-Za-z][A-Za-z0-9_]*$/
+export function isKvPath(path: unknown): path is string[] {
+  return Array.isArray(path) && path.length >= 1 && path.length <= 4 && path.every((p) => typeof p === 'string' && PATH_PART_RE.test(p))
+}
+
+/** ->> と同じ見せ方：文字はそのまま、無い・null は null、ほかは JSON の文字 */
+function asText(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+/**
+ * 1つの値のうち、決めた欄だけを読む（中身ぜんぶは保存先から出さない）。
+ * fields … { 返すときの名前: 欄への道 }。例 { version: ['updatedAt'], plans: ['payload', 'pt_visit_plans'] }
+ * 返すのは文字（保存先の data->…->>欄。文字の欄はそのまま・無い欄は null）。値そのものが無いときは null。
+ * カルテの控え（sync:clinic）のように大きい値で、「版だけ」「来院予定だけ」を確かめるときに使う
+ * （2026-12-16：15〜30秒ごとの確認のたびにカルテ全部を保存先から読み出していて、Supabase の読み出しの上限をこえた。DECISIONS.md）
+ */
+export async function kvGetFields<K extends string>(key: string, fields: Record<K, string[]>): Promise<Record<K, string | null> | null> {
+  const names = Object.keys(fields) as K[]
+  if (names.length === 0 || names.length > 40) throw new Error(`KVの欄の数が不正です (${key})`)
+  for (const name of names) if (!isKvPath(fields[name])) throw new Error(`KVの欄への道が不正です (${key} ${String(name)})`)
+  const supabase = createSupabaseServer()
+  if (supabase) {
+    // 返ってくる名前は f0, f1, …（欄の名前をそのまま別名にすると、使えない字がありうるため）
+    // 例：['payload', 'pt_visit_plans'] → data->payload->>pt_visit_plans（最後の段だけ ->>＝文字で受け取る）
+    const pathOf = (path: string[]) => `data${path.slice(0, -1).map((part) => `->${part}`).join('')}->>${path[path.length - 1]}`
+    const select = names.map((name, i) => `f${i}:${pathOf(fields[name])}`).join(',')
+    const { data, error } = await supabase.from(TABLE).select(select).eq('user_id', key).maybeSingle()
+    if (error) throw new Error(`KV読み込み（欄だけ）に失敗 (${key}): ${error.message}`)
+    if (!data) return null
+    const row = data as unknown as Record<string, unknown>
+    const out = {} as Record<K, string | null>
+    names.forEach((name, i) => {
+      out[name] = asText(row[`f${i}`])
+    })
+    return out
+  }
+  const value = fileLoad()[key]
+  if (value === undefined || value === null) return null
+  const out = {} as Record<K, string | null>
+  for (const name of names) {
+    let now: unknown = value
+    for (const part of fields[name]) now = now && typeof now === 'object' && !Array.isArray(now) ? (now as Record<string, unknown>)[part] : undefined
+    out[name] = asText(now)
+  }
+  return out
+}
+
 /** プレフィックスに一致する値の一覧 */
 export async function kvList<T>(prefix: string): Promise<Array<{ key: string; value: T }>> {
   const supabase = createSupabaseServer()
@@ -158,11 +208,12 @@ export async function kvSetIfField(key: string, value: unknown, field: string, e
  * 条件つきの書きこみ（kvSetIfField）と、しぼって読む（kvListWhere）が、いまの保存先で正しく働くか。
  * - conditionalWrite … 合うときは書ける・合わないときは書けない
  * - filteredList     … 欄の値が合う行だけが返る（合う行を取りこぼさない・合わない行を返さない）
+ * - fieldRead        … 値のうち、決めた欄だけを読める（カルテの控えの「版だけ」「来院予定だけ」を読むのに使う。2026-12-16）
  * 定期実行の返事に出して、本番の保存先でも二重投稿の守りと15分ごとの読み方が効いていることを確かめられるようにする（2026-12-09）
  */
-export async function kvStoreSelfCheck(): Promise<{ conditionalWrite: boolean; filteredList: boolean }> {
+export async function kvStoreSelfCheck(): Promise<{ conditionalWrite: boolean; filteredList: boolean; fieldRead: boolean }> {
   const key = 'mkt:cas-probe'
-  const out = { conditionalWrite: false, filteredList: false }
+  const out = { conditionalWrite: false, filteredList: false, fieldRead: false }
   try {
     await kvSet(key, { state: 'a' })
     const first = await kvSetIfField(key, { state: 'b' }, 'state', 'a')
@@ -178,6 +229,16 @@ export async function kvStoreSelfCheck(): Promise<{ conditionalWrite: boolean; f
     out.filteredList = hit.length === 1 && hit[0].key === key && miss.length === 0
   } catch (error) {
     console.warn('[kv] しぼって読む問い合わせの確かめに失敗:', error instanceof Error ? error.message : error)
+  }
+  try {
+    // 欄だけ読む（kvGetFields）：1段・2段の道が読める／無い欄は null／値が無ければ null
+    await kvSet(key, { state: 'b', updatedAt: 'v1', payload: { pt_probe: '[1]' } })
+    const row = await kvGetFields(key, { version: ['updatedAt'], inner: ['payload', 'pt_probe'], none: ['payload', 'pt_none'] })
+    const missing = await kvGetFields('mkt:cas-probe-none', { version: ['updatedAt'] })
+    out.fieldRead = row?.version === 'v1' && row.inner === '[1]' && row.none === null && missing === null
+    await kvSet(key, { state: 'b' })
+  } catch (error) {
+    console.warn('[kv] 欄だけ読む問い合わせの確かめに失敗:', error instanceof Error ? error.message : error)
   }
   return out
 }

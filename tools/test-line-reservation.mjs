@@ -423,7 +423,10 @@ try {
     assert.deepEqual([alert.ok, alert.alerted], [false, true])
     assert.equal(pushes.length, before + 1)
     assert.equal(pushes.at(-1).to, OWNER)
-    assert.match(pushes.at(-1).text, /予約システムからの毎朝の連絡が、今日は届いていません/)
+    assert.match(pushes.at(-1).text, /予約システムからの毎朝の連絡を、今日は受け取れていません/)
+    // 2026-12-16：院内アプリの側で受け取れなかったとき（保存先が止まっていた など）にも出るので、原因を1つに決めつけない
+    assert.match(pushes.at(-1).text, /原因は2通り/)
+    assert.match(pushes.at(-1).text, /院内アプリが受け取れなかった/)
     assert.doesNotMatch(pushes.at(-1).text, /山田|佐藤|090|080/, 'お名前・電話は入れない')
     // 同じ日はもう知らせない
     const again = await rsv.watchReminderHeartbeat(next(15))

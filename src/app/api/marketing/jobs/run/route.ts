@@ -183,8 +183,8 @@ async function run(request: NextRequest) {
   const beat = await readRunBeat().catch(() => null)
 
   // 二重投稿の守り（条件つきの書きこみ）が、いまの保存先で効いているか。人が呼んだとき・GitHub Actions のときだけ確かめる（毎時の Cron では確かめない）
-  // （15分ごとの実行が使う「しぼって読む」も、同じときに確かめる）
-  let storeCheck: { conditionalWrite: boolean; filteredList: boolean } | null = null
+  // （15分ごとの実行が使う「しぼって読む」と、カルテの控えの「版だけ読む」に使う「欄だけ読む」も、同じときに確かめる）
+  let storeCheck: { conditionalWrite: boolean; filteredList: boolean; fieldRead: boolean } | null = null
   if (by === 'external' || by === 'manual') {
     const { kvStoreSelfCheck } = await import('@/lib/marketing/kv-store-server')
     storeCheck = await kvStoreSelfCheck()

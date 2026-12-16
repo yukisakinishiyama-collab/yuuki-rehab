@@ -12,6 +12,7 @@
  * 記録（keiei:followup-log）に残すのは、カルテの ID ごとの送った日と、最近の送信（お名前・日時）。LINE の宛先は残さない
  */
 import { kvGet, kvSet } from './kv-store-server'
+import { readSyncValues } from '@/lib/sync-store-server'
 import { getLineLink, listLineLinks } from '@/lib/line-link-server'
 import { matchLinkForKarte, matchLinkForPlan, matchLinkForReservation, matchName, type MatchKarte } from '@/lib/line-link-match'
 import { unsealUserId } from '@/lib/liff-ticket'
@@ -88,8 +89,9 @@ async function cloudData(): Promise<{ kartes: MatchKarte[]; plans: CloudPlan[] }
     }
   }
   try {
-    const record = await kvGet<{ payload?: Record<string, string> }>('sync:clinic')
-    return { kartes: parse<MatchKarte>(record?.payload?.pt_patients), plans: parse<CloudPlan>(record?.payload?.pt_visit_plans) }
+    // カルテの一覧と来院予定だけを読む（控えの全部は保存先から出さない。lib/sync-store-server.ts）
+    const { values } = await readSyncValues(['pt_patients', 'pt_visit_plans'])
+    return { kartes: parse<MatchKarte>(values.pt_patients), plans: parse<CloudPlan>(values.pt_visit_plans) }
   } catch {
     return { kartes: [], plans: [] }
   }

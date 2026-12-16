@@ -4,7 +4,7 @@
  *
  * 来院予定（pt_visit_plans）は、カルテと同じ入れ物（sync:clinic。端末は /api/sync でそろえる）にある。
  * 受付にはその入れ物を渡さず、ここが来院予定だけを取り出して読む・重ねる。
- * - 読む：来院予定の記録だけ。カルテ（pt_patients など）は読まない。受付に返すのは lib/reception/visit-plans.ts の形
+ * - 読む：来院予定の記録だけ。カルテ（pt_patients など）は読まない（保存先からも読み出さない）。受付に返すのは lib/reception/visit-plans.ts の形
  *   （どのカルテの方か・ふりがな・入れた人は返さない）
  * - 書く：端末からの同期と同じ重ね方（lib/sync-store-server.ts の applySyncOps。1件ずつ足す・置きかえる・消す）。
  *   重ねたあとは版が進むので、院内アプリを開いている端末は15秒〜1分で取り込む（予約表の「時間未定」の欄にも出る）
@@ -15,7 +15,7 @@
  */
 import { nanoid } from 'nanoid'
 import { asIdArray, type KeyOp } from '@/lib/sync-merge'
-import { applySyncOps, readSyncRecord } from '@/lib/sync-store-server'
+import { applySyncOps, readSyncValues } from '@/lib/sync-store-server'
 import { confirmVisitPlan } from '@/lib/marketing/visit-plan-line-server'
 import { jstToday, newVisitPlan, planDateLabel, planLineResult, type VisitPlan, type VisitPlanLineResult } from '@/lib/visit-plans'
 import {
@@ -35,16 +35,20 @@ type Loaded = { ok: true; plans: VisitPlan[]; exists: boolean } | { ok: false; e
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-/** クラウドの控えの来院予定（カルテは読まない） */
+/**
+ * クラウドの控えの来院予定（カルテは読まない）。
+ * 保存先からも、来院予定の値だけを読み出す。受付の画面は30秒ごとに確かめに来るので、版が同じあいだは版だけを読む
+ * （lib/sync-store-server.ts の readSyncValues。2026-12-16：前は30秒ごとにカルテ全部を保存先から読み出していた）
+ */
 async function loadPlans(): Promise<Loaded> {
-  let record: Awaited<ReturnType<typeof readSyncRecord>>
+  let read: { exists: boolean; values: Partial<Record<typeof PLANS_KEY, string>> }
   try {
-    record = await readSyncRecord()
+    read = await readSyncValues([PLANS_KEY])
   } catch {
     return { ok: false, error: 'いまは来院予定を読めません。少し待って、もう一度お試しください。' }
   }
-  if (!record) return { ok: true, plans: [], exists: false }
-  const raw = record.payload[PLANS_KEY]
+  if (!read.exists) return { ok: true, plans: [], exists: false }
+  const raw = read.values[PLANS_KEY]
   if (raw == null) return { ok: true, plans: [], exists: true }
   const list = asIdArray(raw)
   if (!list) return { ok: false, error: '来院予定の記録を読めませんでした。院長にお知らせください。' }

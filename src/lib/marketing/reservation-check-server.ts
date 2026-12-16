@@ -8,7 +8,8 @@
  * お名前・予約の中身は記録に残さない（数だけ）。止めるときは LINE_RESERVATION_CHECK=off
  */
 import { createHmac } from 'crypto'
-import { kvGet, kvList } from './kv-store-server'
+import { kvList } from './kv-store-server'
+import { readSyncValues } from '@/lib/sync-store-server'
 import { DEFAULT_CLINIC_PROFILE, LIFF_RESERVE_URL, RESERVE_URL } from './clinic'
 import { listLineLinks } from '@/lib/line-link-server'
 import type { LineLink } from '@/lib/line-link'
@@ -72,8 +73,9 @@ async function cloudKarteData(): Promise<{ kartes: MatchKarte[]; plans: CloudPla
     }
   }
   try {
-    const record = await kvGet<{ payload?: Record<string, string> }>('sync:clinic')
-    return { kartes: parse<MatchKarte>(record?.payload?.pt_patients), plans: parse<CloudPlan>(record?.payload?.pt_visit_plans) }
+    // カルテの一覧と来院予定だけを読む（控えの全部は保存先から出さない。lib/sync-store-server.ts）
+    const { values } = await readSyncValues(['pt_patients', 'pt_visit_plans'])
+    return { kartes: parse<MatchKarte>(values.pt_patients), plans: parse<CloudPlan>(values.pt_visit_plans) }
   } catch {
     return { kartes: [], plans: [] }
   }

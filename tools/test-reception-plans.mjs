@@ -223,12 +223,14 @@ try {
 
   await test('来院予定の記録が読めない形になっていたら、書かずに知らせる（こわれた記録を上書きしない）', async () => {
     const keep = await cloud()
-    await kvSet('sync:clinic', { payload: { ...keep.payload, pt_visit_plans: '{こわれている' }, updatedAt: keep.updatedAt })
+    // 中身が変わるときは、版（updatedAt）も進む（どの書きこみも版を進める。サーバーは、版が同じあいだは読み直さない）
+    const brokenAt = new Date(Date.parse(keep.updatedAt) + 1).toISOString()
+    await kvSet('sync:clinic', { payload: { ...keep.payload, pt_visit_plans: '{こわれている' }, updatedAt: brokenAt })
     assert.equal((await S.listReceptionPlans(NOW)).ok, false)
     const r = await S.applyReceptionAction({ action: 'add', date: '2030-01-16', name: '渡辺 四郎', note: '', lineOff: false }, fast)
     assert.equal(r.ok, false)
     assert.equal((await cloud()).payload.pt_visit_plans, '{こわれている')
-    await kvSet('sync:clinic', keep)
+    await kvSet('sync:clinic', { payload: keep.payload, updatedAt: new Date(Date.parse(brokenAt) + 1).toISOString() })
   })
 
   await test('LINE のお知らせ：院内アプリと同じ決まり。お知らせなし・「予定」でない・過ぎた日には頼まない。連携の無い方は「連携なし」の印だけ', async () => {

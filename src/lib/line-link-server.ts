@@ -3,6 +3,7 @@
  */
 import { createHmac } from 'crypto'
 import { kvDelete, kvGet, kvList, kvSet } from '@/lib/marketing/kv-store-server'
+import { readSyncValues } from '@/lib/sync-store-server'
 import { DEFAULT_CLINIC_PROFILE, RESERVE_URL } from '@/lib/marketing/clinic'
 import { sealUserId, unsealUserId } from '@/lib/liff-ticket'
 import { isPatientNo, patientLinkKey, type LineLink, type LineLinkSummary } from '@/lib/line-link'
@@ -115,8 +116,8 @@ interface SyncPatient {
 /** クラウドに控えたカルテ（/api/sync）から、同じ人（電話＋氏名）のカルテを探す。無ければ null */
 export async function findKartePatient(key: string): Promise<SyncPatient | null> {
   try {
-    const record = await kvGet<{ payload?: Record<string, string> }>('sync:clinic')
-    const raw = record?.payload?.pt_patients
+    // カルテの一覧だけを読む（控えの全部は保存先から出さない。lib/sync-store-server.ts）
+    const raw = (await readSyncValues(['pt_patients'])).values.pt_patients
     if (!raw) return null
     const patients = JSON.parse(raw) as SyncPatient[]
     return patients.find((p) => patientLinkKey(p.name ?? '', p.phone ?? '') === key) ?? null

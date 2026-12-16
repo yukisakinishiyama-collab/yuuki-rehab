@@ -31,6 +31,7 @@
  *    （予約システムの許可が外れるなどで、確定・前日のお知らせが止まったことに気づけるように）
  */
 import { kvDelete, kvGet, kvList, kvSet } from './kv-store-server'
+import { readSyncValues } from '@/lib/sync-store-server'
 import { getLineLink, listLineLinks } from '@/lib/line-link-server'
 import { patientLinkKey, type LineLink } from '@/lib/line-link'
 import { LINK_MISS_TEXT, matchLinkForReservation, type LinkMatchHow, type LinkMatchMiss } from '@/lib/line-link-match'
@@ -93,8 +94,8 @@ export interface LinkFinderCache {
 export async function cloudPatients(cache: LinkFinderCache): Promise<NonNullable<LinkFinderCache['patients']>> {
   if (!cache.patients) {
     try {
-      const record = await kvGet<{ payload?: Record<string, string> }>('sync:clinic')
-      const raw = record?.payload?.pt_patients
+      // カルテの一覧だけを読む（控えの全部は保存先から出さない。lib/sync-store-server.ts）
+      const raw = (await readSyncValues(['pt_patients'])).values.pt_patients
       cache.patients = raw ? (JSON.parse(raw) as NonNullable<LinkFinderCache['patients']>) : []
     } catch {
       cache.patients = []
@@ -360,16 +361,22 @@ export async function watchLineDelivery(now = new Date()): Promise<{ ok: boolean
 /** 見張りの知らせを出した日の印（linesent:_remindwatch:<今日>） */
 const watchKey = (today: string) => `${SENT_PREFIX}_remindwatch:${today}`
 
-/** 見張りの知らせの文（院長の LINE へ） */
+/**
+ * 見張りの知らせの文（院長の LINE へ）
+ * 2026-12-16：この知らせは「予約システムが止まった」ときだけでなく、「予約システムは頼んだが、院内アプリが受け取れなかった」ときにも出る
+ * （この日は、院内アプリの保存先が止まっていて HTTP 500 を返していた。前の文は「予約システムからの連絡が届いていません」とだけ書いていて、
+ * 原因とちがっていた）。どちらもありうる、と書く。後者は、予約システム v3.31a〜が院長のメールへも知らせる
+ */
 export const HEARTBEAT_ALERT_TEXT = [
-  '⚠️ 予約システムからの毎朝の連絡が、今日は届いていません。',
+  '⚠️ 予約システムからの毎朝の連絡を、今日は受け取れていません。',
   '',
   'LINE連携の方への「予約が確定しました」「前日のお知らせ」が止まっているおそれがあります。',
   '',
   '・明日のご予約の方には、院内アプリの控えにある分だけ、このあと前日のお知らせをお送りします',
   '・院の画面で入れた予約の「確定しました」は、直るまで届きません',
   '',
-  '予約システム（Apps Script）の実行ログの確認が必要です。システムの担当（Claude）へ「予約システムからの連絡が止まっている」とお伝えください。',
+  '原因は2通りあります。①予約システム（Apps Script）が動いていない ②予約システムは頼んだが、院内アプリが受け取れなかった（保存先が止まっていた など。このときは、予約システムから院長のメールにも知らせが届きます）。',
+  'システムの担当（Claude）へ「予約システムからの毎朝の連絡を受け取れていない」とお伝えください。',
 ].join('\n')
 
 /**
