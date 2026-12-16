@@ -14,6 +14,7 @@
  * 院内のメモは送らない。記録に残すのは、予定の ID・日にち・時刻だけ（お名前・宛先は残さない）
  */
 import { kvGet, kvSet } from './kv-store-server'
+import { readSyncValues } from '@/lib/sync-store-server'
 import { getLineLink, listLineLinks } from '@/lib/line-link-server'
 import type { LineLink } from '@/lib/line-link'
 import { matchLinkForPlan } from '@/lib/line-link-match'
@@ -70,8 +71,8 @@ const jstDateOf = (iso: string): string => {
 /** クラウドの控えの来院予定（読めなければ空） */
 export async function cloudVisitPlans(): Promise<VisitPlan[]> {
   try {
-    const record = await kvGet<{ payload?: Record<string, string> }>('sync:clinic')
-    const raw = record?.payload?.pt_visit_plans
+    // 来院予定だけを読む（控えの全部は保存先から出さない。lib/sync-store-server.ts）
+    const raw = (await readSyncValues(['pt_visit_plans'])).values.pt_visit_plans
     const list = raw ? (JSON.parse(raw) as VisitPlan[]) : []
     return Array.isArray(list) ? list.filter((p) => p && typeof p === 'object') : []
   } catch {

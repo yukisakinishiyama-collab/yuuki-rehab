@@ -87,8 +87,8 @@ try {
     await KV.kvDelete('job:c')
   })
 
-  await test('保存先：条件つきの書きこみ・しぼって読むが働いているかの確かめ（定期実行の返事に出す）', async () => {
-    assert.deepEqual(await KV.kvStoreSelfCheck(), { conditionalWrite: true, filteredList: true })
+  await test('保存先：条件つきの書きこみ・しぼって読む・欄だけ読むが働いているかの確かめ（定期実行の返事に出す）', async () => {
+    assert.deepEqual(await KV.kvStoreSelfCheck(), { conditionalWrite: true, filteredList: true, fieldRead: true })
     assert.deepEqual(await KV.kvGet('mkt:cas-probe'), { state: 'b' })
   })
 

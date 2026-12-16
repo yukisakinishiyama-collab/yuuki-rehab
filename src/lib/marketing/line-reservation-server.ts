@@ -31,6 +31,7 @@
  *    （予約システムの許可が外れるなどで、確定・前日のお知らせが止まったことに気づけるように）
  */
 import { kvDelete, kvGet, kvList, kvSet } from './kv-store-server'
+import { readSyncValues } from '@/lib/sync-store-server'
 import { getLineLink, listLineLinks } from '@/lib/line-link-server'
 import { patientLinkKey, type LineLink } from '@/lib/line-link'
 import { LINK_MISS_TEXT, matchLinkForReservation, type LinkMatchHow, type LinkMatchMiss } from '@/lib/line-link-match'
@@ -92,8 +93,8 @@ export interface LinkFinderCache {
 export async function cloudPatients(cache: LinkFinderCache): Promise<NonNullable<LinkFinderCache['patients']>> {
   if (!cache.patients) {
     try {
-      const record = await kvGet<{ payload?: Record<string, string> }>('sync:clinic')
-      const raw = record?.payload?.pt_patients
+      // カルテの一覧だけを読む（控えの全部は保存先から出さない。lib/sync-store-server.ts）
+      const raw = (await readSyncValues(['pt_patients'])).values.pt_patients
       cache.patients = raw ? (JSON.parse(raw) as NonNullable<LinkFinderCache['patients']>) : []
     } catch {
       cache.patients = []
