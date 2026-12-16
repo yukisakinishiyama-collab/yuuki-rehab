@@ -13,6 +13,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { kvGet, kvList, kvSet } from './kv-store-server'
+import { readSyncRecord } from '@/lib/sync-store-server'
 import { patientGaps } from './patient-movement'
 import { ownerCard, notifyOwner, type OwnerMessage } from './owner-notify'
 import { checkFollowupPeople, sendFollowups, type FollowupPerson } from './followup-line-server'
@@ -226,7 +227,6 @@ export async function runFollowupQueue(now = new Date()): Promise<{ sent: number
   return { sent, skipped }
 }
 
-type CloudRecord = { payload?: Record<string, string> }
 const parse = <T>(raw: string | undefined): T[] => {
   try {
     const list = raw ? (JSON.parse(raw) as T[]) : []
@@ -243,7 +243,8 @@ const parse = <T>(raw: string | undefined): T[] => {
  */
 export async function cloudFollowupCandidates(minDays: number, now = new Date()) {
   const today = jstDateOf(now)
-  const record = await kvGet<CloudRecord>('sync:clinic').catch(() => null)
+  // 毎週1回の候補づくり。SOAP・来院記録まで要るので控えの全体を読む（覚えている版と同じなら、保存先からは読み直さない）
+  const record = await readSyncRecord().catch(() => null)
   const patients = parse<{ id: string; name: string; phone: string; status: string; firstVisitDate?: string; noah?: { lastVisit?: string; visitCount?: number } }>(record?.payload?.pt_patients)
   const visits = [
     ...parse<{ patientId: string; visitDate: string }>(record?.payload?.pt_soap_notes).map((n) => ({ patientId: n.patientId, visitDate: n.visitDate })),
