@@ -18,7 +18,7 @@ export const metadata: Metadata = {
     siteName: 'ゆうき整骨院',
     locale: 'ja_JP',
     type: 'website',
-    url: 'https://yuuki-rehab.vercel.app',
+    // og:url はここで決めない（全ページが「このアプリのトップ」を名乗ってしまい、トップはホームページへ転送しているため。2026-12-18）
   },
   twitter: {
     card: 'summary_large_image',

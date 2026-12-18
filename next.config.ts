@@ -29,6 +29,14 @@ const TO_HOMEPAGE: Array<[string, string]> = [
   ['/access', '/access'],
   ['/faq', '/faq'],
   ['/blog', '/column'],
+  // ブログの記事は、ホームページの同じ話題のページへ（一覧へまとめて送ると、Google が中身の無い転送とみて
+  // 評価を引き継がないことがあるため。2026-12-18。SEO の見直し）。上から順に当てはめるので、:slug* より前に置く
+  ['/blog/ankle-sprain-police', '/col-firstaid'],
+  ['/blog/acl-return-to-sport', '/col-acl-return'],
+  ['/blog/osgood-continue-sports', '/sym-osgood'],
+  ['/blog/shin-splints-vs-stress-fracture', '/sym-shin'],
+  ['/blog/return-to-sport-criteria', '/col-return'],
+  // 同じ話題のページが無い記事（why-exercise-therapy）と、それ以外は、コラムの一覧へ
   ['/blog/:slug*', '/column'],
   ['/symptoms', '/symptoms'],
   ['/symptoms/acl', '/sym-acl'],
