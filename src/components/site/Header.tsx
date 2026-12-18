@@ -4,15 +4,17 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { Menu, X, Phone, CalendarCheck } from 'lucide-react'
 import { webBookingHref } from '@/lib/site/booking'
+import { siteHref } from '@/lib/site/homepage-links'
 
+// ホームページへ移したページは、ホームページの同じページへ直接（転送をはさまない。lib/site/homepage-links.ts）
 const navLinks = [
-  { href: '/first-visit', label: '初めての方へ' },
-  { href: '/price', label: '料金' },
-  { href: '/symptoms', label: '症状・お悩み' },
-  { href: '/drills', label: '競技復帰ドリル' },
-  { href: '/blog', label: 'ブログ' },
-  { href: '/faq', label: 'よくある質問' },
-  { href: '/access', label: 'アクセス' },
+  { href: siteHref('/first-visit'), label: '初めての方へ' },
+  { href: siteHref('/price'), label: '料金' },
+  { href: siteHref('/symptoms'), label: '症状・お悩み' },
+  { href: siteHref('/drills'), label: '競技復帰ドリル' },
+  { href: siteHref('/blog'), label: 'ブログ' },
+  { href: siteHref('/faq'), label: 'よくある質問' },
+  { href: siteHref('/access'), label: 'アクセス' },
 ]
 
 export default function Header() {
@@ -23,7 +25,7 @@ export default function Header() {
       <div className="max-w-6xl mx-auto px-4">
         <div className="flex items-center justify-between h-16 md:h-20">
           {/* Logo */}
-          <Link href="/" className="flex flex-col leading-tight" onClick={() => setOpen(false)}>
+          <Link href={siteHref('/')} className="flex flex-col leading-tight" onClick={() => setOpen(false)}>
             <span className="text-xs text-slate-500 font-medium tracking-widest">YUUKI SEIKOTSU-IN</span>
             <span className="text-xl md:text-2xl font-bold text-navy">ゆうき整骨院</span>
           </Link>
