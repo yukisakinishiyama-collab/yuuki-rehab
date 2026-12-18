@@ -1,5 +1,6 @@
 ﻿import Link from 'next/link'
 import { MapPin, Clock, Phone } from 'lucide-react'
+import { siteHref } from '@/lib/site/homepage-links'
 
 export default function Footer() {
   return (
@@ -68,14 +69,15 @@ export default function Footer() {
             </div>
             <nav className="flex flex-col gap-2">
               {[
-                { href: '/', label: 'トップ' },
-                { href: '/first-visit', label: '初めての方へ' },
-                { href: '/price', label: '料金' },
-                { href: '/symptoms', label: '症状・お悩み' },
-                { href: '/drills', label: '競技復帰ドリル' },
-                { href: '/blog', label: 'ブログ' },
-                { href: '/faq', label: 'よくある質問' },
-                { href: '/access', label: 'アクセス' },
+                // ホームページへ移したページは、ホームページの同じページへ直接（lib/site/homepage-links.ts）
+                { href: siteHref('/'), label: 'トップ' },
+                { href: siteHref('/first-visit'), label: '初めての方へ' },
+                { href: siteHref('/price'), label: '料金' },
+                { href: siteHref('/symptoms'), label: '症状・お悩み' },
+                { href: siteHref('/drills'), label: '競技復帰ドリル' },
+                { href: siteHref('/blog'), label: 'ブログ' },
+                { href: siteHref('/faq'), label: 'よくある質問' },
+                { href: siteHref('/access'), label: 'アクセス' },
               ].map((link) => (
                 <Link
                   key={link.href}

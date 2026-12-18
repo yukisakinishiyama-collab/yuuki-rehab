@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { Search, ChevronRight } from 'lucide-react'
 import { drillGroups, allSports } from '@/data/drills'
 import type { DrillPhase } from '@/types/drill'
+import { siteHref } from '@/lib/site/homepage-links'
 
 const phaseOptions: DrillPhase[] = ['アスリハ期', '競技復帰期']
 
@@ -96,7 +97,7 @@ export default function DrillsBrowser({ initialDiseaseSlug, showSymptomLink = tr
               <h2 className="text-lg md:text-xl font-bold text-slate-900">{g.diseaseLabel}</h2>
               {showSymptomLink && (
                 <Link
-                  href={`/symptoms/${g.diseaseSlug}`}
+                  href={siteHref(`/symptoms/${g.diseaseSlug}`)}
                   className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800"
                 >
                   症状の詳細を見る <ChevronRight size={14} />

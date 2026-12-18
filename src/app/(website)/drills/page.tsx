@@ -3,10 +3,13 @@ import { Suspense } from 'react'
 import Link from 'next/link'
 import { ChevronRight } from 'lucide-react'
 import DrillsExplorer from '@/components/site/DrillsExplorer'
+import { siteHref } from '@/lib/site/homepage-links'
 
 export const metadata: Metadata = {
   title: '競技復帰ドリル・アスリハ動画一覧｜下関のスポーツ障害・リハビリ対応',
   description: '下関市のゆうき整骨院。ACL・半月板・野球肩肘・足関節捻挫など疾患別、サッカー・野球・バスケなど競技別の競技復帰ドリル、アスリハ（アスリートリハビリ）の進め方を紹介。動画はYouTube検索リンクから確認できます。',
+  // このページはホームページに同じページが無いので、このアプリの URL が正規（自分自身を指す。2026-12-18）
+  alternates: { canonical: '/drills' },
 }
 
 export default function DrillsPage() {
@@ -15,7 +18,7 @@ export default function DrillsPage() {
       <section className="bg-gradient-to-br from-navy to-blue-800 py-16 md:py-24">
         <div className="max-w-6xl mx-auto px-4">
           <nav className="flex items-center gap-2 text-blue-300 text-sm mb-6">
-            <Link href="/" className="hover:text-white">ホーム</Link>
+            <Link href={siteHref('/')} className="hover:text-white">ホーム</Link>
             <ChevronRight size={14} />
             <span className="text-white">競技復帰ドリル・アスリハ動画</span>
           </nav>
@@ -53,7 +56,7 @@ export default function DrillsPage() {
               LINEで相談する
             </a>
             <Link
-              href="/symptoms"
+              href={siteHref('/symptoms')}
               className="inline-flex items-center justify-center gap-2 bg-blue-700 hover:bg-blue-800 text-white font-semibold px-8 py-4 rounded-full transition-all"
             >
               症状・お悩み一覧へ <ChevronRight size={18} />
