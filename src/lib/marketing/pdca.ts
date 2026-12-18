@@ -123,6 +123,11 @@ export interface PdcaItem {
   }
   /** 相談の入口（AIで作ったか） */
   origin?: { concern: string; ai: boolean }
+  /**
+   * つながっている経営方針の「やること」の id（src/data/keiei-strategy.ts。経営方針の自動の提案から始めた施策だけ）。
+   * 振り返りで完了にすると（やめる、のときを除く）、経営方針のその「やること」が済みになる（strategy-actions-server.ts）
+   */
+  strategyTask?: string
 }
 
 // ── 日付 ─────────────────────────────────────────────

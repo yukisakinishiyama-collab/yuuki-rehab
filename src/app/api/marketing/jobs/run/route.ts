@@ -11,6 +11,7 @@
  * - LINE連携の方への前日のお知らせ（日本時間10〜20時。明日の予約の控えの分。送り済みはすぐ終わる）
  * - 見張り：10時を過ぎても、予約システムの毎朝の依頼（前日のお知らせ）が届いていなければ、院長のLINEへ1日1回（2026-11-25）
  * - 見張り：公式LINE の月の通数が8割をこえたら、その月に1回だけ院長へ（2026-11-30。line-budget-server.ts）
+ * - 経営方針の自動の提案：毎週月曜の朝、候補を施策の形に整えて院長の LINE へ承認のお願い（2026-12-18。strategy-actions-server.ts）
  * - YouTube・TikTok の動画：Buffer に渡した投稿が出たかを確かめる／前日に見本と「承認して投稿」ボタンを院長のLINEへ
  * - Google の投稿：Google の審査で拒否されていないかを確かめ、拒否なら「公開失敗」にして院長のLINEへ（gbp-posts-server.ts）
  * - 今日の空き（毎日 8:00・13:00 など）：その日の投稿ジョブを作る（daily-openings-server.ts）。
@@ -162,6 +163,16 @@ async function run(request: NextRequest) {
     console.error('AI動画の処理に失敗:', error instanceof Error ? error.message : error)
   }
 
+  // 経営方針の自動の提案（AI の返事を待つことがあるので、ほかの処理のあとに）：毎週月曜の朝、候補を「すぐ始められる施策」に整えて、院長の LINE へ承認のお願い（2026-12-18。
+  // 承認したものだけ実行する。患者さんへは何も送らない。止めるときは STRATEGY_ACTIONS=off）
+  let strategyActions: unknown = null
+  try {
+    const { sendWeeklyStrategyProposals } = await import('@/lib/marketing/strategy-actions-server')
+    strategyActions = await sendWeeklyStrategyProposals()
+  } catch (error) {
+    console.error('経営方針の提案に失敗:', error instanceof Error ? error.message : error)
+  }
+
   // 公式LINE の通数の見張り（8割をこえたら、その月に1回だけ院長へ。2026-11-30 院長の依頼。DECISIONS.md）
   let lineQuota: unknown = null
   try {
@@ -190,7 +201,7 @@ async function run(request: NextRequest) {
     storeCheck = await kvStoreSelfCheck()
   }
 
-  return { ok: true, mode: 'full' as const, by, processed: results.length, results, storeCheck, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, weeklyNumbers, reminderHeartbeat, lineDelivery, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
+  return { ok: true, mode: 'full' as const, by, processed: results.length, results, storeCheck, dailyOpenings, recruitStory, nudged, lineReminders, visitPlanReminders, followups, weeklyNumbers, strategyActions, reminderHeartbeat, lineDelivery, lineQuota, buffer, google, approvals, aiVideos, runs: beat ? beatSummary(beat, new Date()) : null }
 }
 
 export async function GET(request: NextRequest) {

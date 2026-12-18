@@ -18,6 +18,7 @@ import type { BotReply, LineChatMessage } from '@/lib/marketing/line-types'
 import { parseDeviceCheck } from '@/lib/marketing/device-verify'
 import { isOwnerLineUser, replyOwner } from '@/lib/marketing/owner-notify'
 import { FOLLOWUP_POSTBACK_PREFIX } from '@/lib/followup-approval'
+import { STRATEGY_POSTBACK_PREFIX } from '@/lib/marketing/strategy-actions'
 import { noticeSettingsReply, parseNoticeSettings } from '@/lib/line-block-guard'
 import { handleOwnerPostback } from '@/lib/marketing/autopilot-server'
 import { getRule, recordAudit, recordRun } from '@/lib/marketing/automation-store-server'
@@ -370,6 +371,22 @@ export async function POST(request: NextRequest) {
           } catch (error) {
             console.error('自動投稿ボタンの処理に失敗:', error instanceof Error ? error.message : error)
             if (replyToken) await replyOwner(replyToken, ['処理に失敗しました。承認画面から操作してください。'])
+          }
+        }
+        continue
+      }
+      // 経営方針の自動の提案の、承認のボタン（2026-12-18 院長「最終承認の確認だけは私に連絡」）。
+      // 院長本人からのときだけ処理し、それ以外の人から届いても何もしない（会話シナリオにも流さない）
+      if (data.startsWith(STRATEGY_POSTBACK_PREFIX)) {
+        if (isOwnerLineUser(userId)) {
+          const replyToken = event.replyToken as string | undefined
+          try {
+            const { handleStrategyPostback } = await import('@/lib/marketing/strategy-actions-server')
+            const replies = await handleStrategyPostback(data)
+            if (replyToken) await replyOwner(replyToken, replies)
+          } catch (error) {
+            console.error('経営方針の承認の処理に失敗:', error instanceof Error ? error.message : error)
+            if (replyToken) await replyOwner(replyToken, ['処理に失敗しました。院内アプリの「経営方針」から操作してください。'])
           }
         }
         continue

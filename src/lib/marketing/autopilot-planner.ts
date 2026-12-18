@@ -110,13 +110,18 @@ function stableHash(value: string): number {
  * - 一度も使っていないテーマ → 使ってから日が経ったテーマ の順に優先
  * - 季節限定のテーマは、その時期だけ少し優先する
  * recentThemeIds は新しい順（先頭が先週）。
+ * prefer（経営方針の施策が進んでいる間に先に選ぶ題材。2026-12-18）は少し優先する。
+ * まだ使っていない題材のなかでは先に選ばれるが、最近使った題材を、使っていない題材より先にはしない（同じ題材が続かないように）。
  */
+export const PREFER_BONUS = 5_000
+
 export function pickThemes(
   library: ThemeSeed[],
   pattern: Array<ThemeSeed['category']>,
   recentThemeIds: string[],
   month: number,
   seed: string,
+  prefer: string[] = [],
 ): ThemeSeed[] {
   const chosen: ThemeSeed[] = []
   for (const category of pattern) {
@@ -131,7 +136,8 @@ export function pickThemes(
       const usedAt = recentThemeIds.indexOf(t.id)
       const freshness = usedAt === -1 ? 10_000 : usedAt * 100
       const seasonal = t.months && t.months.length > 0 ? 150 : 0
-      return freshness + seasonal + stableHash(`${seed}:${t.id}`) / 10
+      const preferred = prefer.includes(t.id) ? PREFER_BONUS : 0
+      return freshness + seasonal + preferred + stableHash(`${seed}:${t.id}`) / 10
     }
     candidates.sort((a, b) => score(b) - score(a))
     chosen.push(candidates[0])
