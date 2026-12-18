@@ -446,7 +446,11 @@ export async function generateWeek(week: string, now: Date): Promise<{ proposal:
   const month = Number(addDays(week, 2).slice(5, 7))
   const pattern = (CATEGORY_PATTERN[count] ?? CATEGORY_PATTERN[3]).slice(0, slots.length)
   const recent = await recentThemeIds()
-  const seeds: Seed[] = pickThemes(THEME_LIBRARY, pattern, recent, month, week).map(seedFromLibrary)
+  // 経営方針の「大人・中高年の方に向けた発信」の施策がこの週に進んでいれば、その題材を先に選ぶ（2026-12-18。下書きは今までどおり承認のあとに出る）
+  const prefer = await import('./strategy-actions-server')
+    .then((m) => m.strategyFocusThemes(week))
+    .catch(() => [] as string[])
+  const seeds: Seed[] = pickThemes(THEME_LIBRARY, pattern, recent, month, week, prefer).map(seedFromLibrary)
   const note = settings.ownerNote.trim()
   const usedNote = Boolean(note && seeds.length > 0)
   if (usedNote) seeds[0] = ownerSeed(week, note)

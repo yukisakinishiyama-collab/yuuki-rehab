@@ -6,8 +6,10 @@
  * いつでも指摘、修正してください」。中身は src/data/keiei-strategy.ts（もとの文は docs/keiei-strategy-2026-11.md）、
  * 進み具合（始めた日・済んだこと・見直しの点の状態）は KV の keiei:strategy（/api/marketing/keiei/strategy）。
  * 今月の売上は NOAH の金額分析から。経営相談（AI）にも同じ方針と進み具合を渡す。
+ * いちばん上は自動の提案（毎週月曜の朝に候補を施策の形に整え、院長の LINE とこの画面で承認したものだけ実行。2026-12-18。
+ * components/clinic/StrategyProposals.tsx・lib/marketing/strategy-actions.ts）
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Check, ChevronRight } from 'lucide-react'
 import { useMarketingRole } from '@/lib/marketing/use-role'
@@ -17,10 +19,22 @@ import type { NoahStore } from '@/lib/marketing/noah-types'
 import { STRATEGY, STRATEGY_PHASES, STRATEGY_REVIEWS, trialBreakdown } from '@/data/keiei-strategy'
 import { EMPTY_PROGRESS, PLAN_DAYS, REVIEW_STATUS_LABEL, summarizeProgress, type ReviewStatus, type StrategyProgress } from '@/lib/marketing/keiei-strategy'
 import { Button } from '@/components/ui/button'
+import StrategyProposals from '@/components/clinic/StrategyProposals'
 import { cn } from '@/lib/utils'
 
 const yen = (n: number) => `${Math.round(n).toLocaleString('ja-JP')}円`
 const jstToday = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10)
+
+/** 進み具合を読む（読めなければ null） */
+async function fetchProgress(): Promise<StrategyProgress | null> {
+  try {
+    const r = await fetch('/api/marketing/keiei/strategy', { cache: 'no-store' })
+    const d = (await r.json().catch(() => null)) as { ok?: boolean; progress?: StrategyProgress } | null
+    return r.ok && d?.ok && d.progress ? d.progress : null
+  } catch {
+    return null
+  }
+}
 
 function Card({ title, children, className }: { title: string; children: React.ReactNode; className?: string }) {
   return (
@@ -41,20 +55,26 @@ export default function StrategyPage() {
   const [noah, setNoah] = useState<NoahStore | null | undefined>(undefined)
   const [appGoal] = useState(() => (typeof window !== 'undefined' ? goalOrDefault() : 0))
 
+  // 進み具合を読む（開いたとき・自動の提案を承認したとき＝1日目や済んだことが変わることがある）
+  const applyProgress = useCallback((p: StrategyProgress | null) => {
+    if (p) {
+      setProgress(p)
+      return
+    }
+    setProgress((cur) => cur ?? { ...EMPTY_PROGRESS })
+    setError('進み具合を読めませんでした（チェックは保存されないことがあります）')
+  }, [])
+
   useEffect(() => {
     let alive = true
-    fetch('/api/marketing/keiei/strategy', { cache: 'no-store' })
-      .then(async (r) => {
-        const d = (await r.json().catch(() => null)) as { ok?: boolean; progress?: StrategyProgress } | null
-        if (!r.ok || !d?.ok || !d.progress) throw new Error(`HTTP ${r.status}`)
-        if (alive) setProgress(d.progress)
-      })
-      .catch(() => {
-        if (alive) {
-          setProgress({ ...EMPTY_PROGRESS })
-          setError('進み具合を読めませんでした（チェックは保存されないことがあります）')
-        }
-      })
+    fetchProgress().then((p) => alive && applyProgress(p))
+    return () => {
+      alive = false
+    }
+  }, [applyProgress])
+
+  useEffect(() => {
+    let alive = true
     fetch('/api/marketing/noah?lite=1', { cache: 'no-store' })
       .then(async (r) => (r.ok ? ((await r.json()) as { store?: NoahStore | null }).store ?? null : null))
       .then((s) => alive && setNoah(s))
@@ -118,6 +138,9 @@ export default function StrategyPage() {
           {error}
         </p>
       )}
+
+      {/* 自動の提案（候補 → 実働できる形 → 院長の承認 → 実行）。2026-12-18 */}
+      <StrategyProposals onProgressChange={() => void fetchProgress().then(applyProgress)} />
 
       {/* 90日の進み具合 */}
       <Card title="90日の実行計画">

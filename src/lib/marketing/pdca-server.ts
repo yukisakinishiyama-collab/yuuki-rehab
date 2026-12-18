@@ -136,6 +136,33 @@ export const PatchSchema = z.object({
 
 export const newId = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12)
 
+/** 計画（P）から施策を作る（画面の「始める」と、経営方針の自動の提案の承認で同じ形にする） */
+export function newPdcaItem(
+  d: Pick<PdcaItem, 'title' | 'purpose' | 'hypothesis' | 'metric' | 'filter' | 'start' | 'end' | 'origin' | 'strategyTask'> & { target: number; actions: string[] },
+  now = new Date(),
+): PdcaItem {
+  const at = now.toISOString()
+  return {
+    id: newId(),
+    createdAt: at,
+    updatedAt: at,
+    status: 'doing',
+    title: d.title,
+    purpose: d.purpose,
+    hypothesis: d.hypothesis,
+    metric: d.metric,
+    filter: d.filter,
+    target: Math.round(d.target),
+    start: d.start,
+    end: d.end,
+    actions: d.actions.filter(Boolean).map((text) => ({ id: newId(), text, done: false })),
+    logs: [],
+    manual: [],
+    origin: d.origin,
+    ...(d.strategyTask ? { strategyTask: d.strategyTask } : {}),
+  }
+}
+
 // ── 相談のための数字（30日あたり） ─────────────────────────
 
 export async function templateBase(today: string): Promise<{ base: TemplateBase; data: PdcaData }> {
@@ -248,7 +275,7 @@ async function callAi(system: string, user: string): Promise<string> {
 const jsonOf = (t: string) => JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1))
 
 /** 表現の注意（広告ガイドラインの言葉づかい）を cautions に足す */
-function withCompliance(draft: PlanDraft): PlanDraft {
+export function withCompliance<T extends Pick<PlanDraft, 'title' | 'purpose' | 'hypothesis' | 'actions' | 'cautions'>>(draft: T): T {
   const found = findViolations([draft.title, draft.purpose, draft.hypothesis, ...draft.actions].join('\n'))
   const notes = found.map((f) => `表現の注意：「${f.match}」は${f.reason}。${f.suggestion}`)
   return { ...draft, cautions: [...draft.cautions, ...notes] }

@@ -11,7 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/marketing/auth'
 import { METRICS, TEMPLATES, type PdcaItem } from '@/lib/marketing/pdca'
-import { DraftSchema, PatchSchema, aiAvailable, listItems, listWithChecks, newId, saveItems } from '@/lib/marketing/pdca-server'
+import { DraftSchema, PatchSchema, aiAvailable, listItems, listWithChecks, newPdcaItem, saveItems } from '@/lib/marketing/pdca-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -51,25 +51,7 @@ export async function POST(request: NextRequest) {
   if (!parsed.success) return bad('計画の内容を確かめてください（施策名・指標・目標・期間）')
   const d = parsed.data
   if (d.end < d.start) return bad('期間の終わりは、始まりより後の日にしてください')
-  const now = new Date().toISOString()
-  const item: PdcaItem = {
-    id: newId(),
-    createdAt: now,
-    updatedAt: now,
-    status: 'doing',
-    title: d.title,
-    purpose: d.purpose,
-    hypothesis: d.hypothesis,
-    metric: d.metric as PdcaItem['metric'],
-    filter: d.filter,
-    target: Math.round(d.target),
-    start: d.start,
-    end: d.end,
-    actions: d.actions.filter(Boolean).map((text) => ({ id: newId(), text, done: false })),
-    logs: [],
-    manual: [],
-    origin: d.origin,
-  }
+  const item: PdcaItem = newPdcaItem({ ...d, metric: d.metric as PdcaItem['metric'] })
   const items = await listItems()
   await saveItems([item, ...items])
   return NextResponse.json({ ok: true, item })
@@ -99,6 +81,15 @@ export async function PUT(request: NextRequest) {
   next.updatedAt = new Date().toISOString()
   items[index] = next
   await saveItems(items)
+  // 経営方針の「やること」につながる施策を、振り返って完了にしたら、そのやることを済みにする（やめる、のときは除く）
+  if (next.strategyTask && next.status === 'done' && next.review) {
+    try {
+      const { markTaskDoneFromItem } = await import('@/lib/marketing/strategy-actions-server')
+      await markTaskDoneFromItem(next)
+    } catch (error) {
+      console.error('経営方針のやることの更新に失敗:', error instanceof Error ? error.message : error)
+    }
+  }
   return NextResponse.json({ ok: true, item: next })
 }
 
