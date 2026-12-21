@@ -7,6 +7,7 @@
  */
 import type { Intake, Patient, QuickMemo, SOAPNote, SpecialTestRecord } from '@/types/patient'
 import { BODY_REGION_LABELS, PHASE_LABELS } from '@/types/patient'
+import { beightonScoreText, normalizeBeighton } from '@/lib/karte/beighton'
 
 export type ConsultItemKey = 'profile' | 'intake' | 'soap' | 'tests' | 'memos'
 
@@ -95,6 +96,12 @@ export function intakeItem(intakes: Intake[]): ConsultItem | null {
   return { key: 'intake', label: CONSULT_ITEM_LABELS.intake, text: clip(text) }
 }
 
+/** Beighton score は点数と所だけ（ひとことは送らない。年代は「基本」で送る） */
+function beightonText(n: SOAPNote): string {
+  const r = normalizeBeighton(n.beighton)
+  return r ? beightonScoreText(r) : ''
+}
+
 function soapText(n: SOAPNote): string {
   const complaints = (n.complaints ?? [])
     .map(c => `${BODY_REGION_LABELS[c.bodyRegion] ?? c.bodyRegion}${c.diagnosisLabel ? `(${c.diagnosisLabel})` : ''} NRS${c.nrs}${c.symptoms?.length ? ` ${c.symptoms.join('・')}` : ''}`)
@@ -116,6 +123,7 @@ function soapText(n: SOAPNote): string {
     line('O 歩行', n.gait),
     line('O 片脚立位', n.singleLegStance),
     line('O スクワット', n.squat),
+    line('O 全身関節弛緩性', beightonText(n)),
     line('O 所見', n.therapistObservation),
     line('A 改善点', n.improvements),
     line('A 残る問題', n.remainingIssues),

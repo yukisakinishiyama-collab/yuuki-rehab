@@ -249,6 +249,26 @@ export interface SpecialTestRecord {
 }
 
 // ──────────────────────────────────────────────
+// 全身関節弛緩性（Beighton score。9点。項目と文献は src/data/beighton.ts、計算は src/lib/karte/beighton.ts）
+// ──────────────────────────────────────────────
+/** 採点の9か所（右・左の小指・親指・肘・膝と、前屈）。カルテの保存値なので変えない */
+export type BeightonItemKey =
+  | 'pinky_r' | 'pinky_l'
+  | 'thumb_r' | 'thumb_l'
+  | 'elbow_r' | 'elbow_l'
+  | 'knee_r' | 'knee_l'
+  | 'trunk'
+/** yes＝該当（1点）・no＝該当しない・na＝測れなかった（けが・痛みなど） */
+export type BeightonMark = 'yes' | 'no' | 'na'
+export interface BeightonRecord {
+  /** 記録の形の版 */
+  v: 1
+  items: Record<BeightonItemKey, BeightonMark>
+  /** ひとこと（任意。例：右膝は術後のため測らず） */
+  note?: string
+}
+
+// ──────────────────────────────────────────────
 // SOAPカルテ
 // ──────────────────────────────────────────────
 export interface SOAPNote {
@@ -292,6 +312,8 @@ export interface SOAPNote {
   singleLegStance: string
   squat: string
   therapistObservation: string
+  /** 全身関節弛緩性（Beighton score）。測った日だけ持つ（前回の分は引き継がない）。2026-12-21 に足した */
+  beighton?: BeightonRecord
   // A: Assessment
   improvements: string
   remainingIssues: string
