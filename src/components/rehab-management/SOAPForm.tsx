@@ -4,7 +4,7 @@
 // ──────────────────────────────────────────────
 import { useEffect, useRef, useState } from 'react'
 import { nanoid } from 'nanoid'
-import type { SOAPNote, RehabPhase, SOAPSpecialTest, SpecialTestResult, ComplaintEntry } from '@/types/patient'
+import type { SOAPNote, RehabPhase, SOAPSpecialTest, SpecialTestResult, ComplaintEntry, BeightonRecord } from '@/types/patient'
 import { PHASE_SHORT_LABELS } from '@/types/patient'
 import MultiComplaintInput from './MultiComplaintInput'
 import { SPECIAL_TEST_DESCRIPTIONS } from '@/lib/special-test-descriptions'
@@ -31,6 +31,8 @@ import SoapPhraseField from './SoapPhraseField'
 import type { SoapPhraseField as SoapPhraseKey } from '@/data/soap-phrases'
 import { regionsForPhrases } from '@/lib/karte/soap-phrases'
 import { returnProgramPhrases } from '@/lib/return-programs/store'
+import BeightonField from './BeightonField'
+import { beightonForSave, latestBeighton } from '@/lib/karte/beighton'
 
 interface Props {
   patientId: string
@@ -68,6 +70,8 @@ interface FormState {
   squat: string
   treatmentAreas: string[]
   soapSpecialTests: SOAPSpecialTest[]
+  /** 全身関節弛緩性（Beighton score）。null＝この日は測らない（前回の分は引き継がない） */
+  beighton: BeightonRecord | null
   therapistObservation: string
   improvements: string
   remainingIssues: string
@@ -393,6 +397,7 @@ const defaultForm: FormState = {
   squat: '',
   treatmentAreas: [],
   soapSpecialTests: [],
+  beighton: null,
   therapistObservation: '',
   improvements: '',
   remainingIssues: '',
@@ -446,6 +451,9 @@ export default function SOAPForm({ patientId, onSaved }: Props) {
   const selectedJoints = jointsFromPainLocations(form.painLocations, SUPPORTED_JOINTS)
   // 「文を選ぶ」で先に出す部位（部位別NRS → 人体図で押した関節 → 表紙の部位）
   const [coverRegion] = useState(() => getPatient(patientId)?.bodyRegion)
+  // Beighton score の目安（大人・子ども）を決めるための生年月日と、前回測った記録
+  const [birthDate] = useState(() => getPatient(patientId)?.birthDate)
+  const [prevBeighton, setPrevBeighton] = useState(() => latestBeighton(getSOAPNotes(patientId)))
   const phraseRegions = regionsForPhrases({
     complaints: form.complaints,
     joints: selectedJoints.map(j => j.joint),
@@ -566,6 +574,7 @@ export default function SOAPForm({ patientId, onSaved }: Props) {
       squat: form.squat,
       treatmentAreas: form.treatmentAreas,
       soapSpecialTests: form.soapSpecialTests,
+      beighton: beightonForSave(form.beighton),
       therapistObservation: form.therapistObservation,
       improvements: form.improvements,
       remainingIssues: form.remainingIssues,
@@ -583,6 +592,7 @@ export default function SOAPForm({ patientId, onSaved }: Props) {
       createdAt: new Date().toISOString(),
     }
     saveSOAPNote(note)
+    if (note.beighton) setPrevBeighton(latestBeighton(getSOAPNotes(patientId)))
     // 「再評価予定」に日付があれば、再評価の予定日にもする（ふつうの記録なので、再評価の完了にはしない）
     const reevalSet = applySoapReassessment(patientId, note)
     // 主な部位・傷病名が変わっていたら、カルテの表紙も合わせるか聞く（院長が決める）
@@ -845,6 +855,13 @@ export default function SOAPForm({ patientId, onSaved }: Props) {
                 <Input value={form.singleLegStance} onChange={v => setForm(f => ({ ...f, singleLegStance: v }))} placeholder="例：右10秒" />
               </SoapPhraseField>
             </div>
+            <BeightonField
+              value={form.beighton}
+              onChange={v => setForm(f => ({ ...f, beighton: v }))}
+              previous={prevBeighton}
+              birthDate={birthDate}
+              date={form.visitDate}
+            />
             <SoapPhraseField label="動作観察・施術者メモ" {...phrase('therapistObservation')}>
               <Textarea value={form.therapistObservation} onChange={v => setForm(f => ({ ...f, therapistObservation: v }))}
                 placeholder="例：スクワット時の膝valgusが改善傾向" rows={3} />

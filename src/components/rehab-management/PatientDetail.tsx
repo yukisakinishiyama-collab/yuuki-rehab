@@ -83,6 +83,7 @@ import ReevalPanel from './ReevalPanel'
 import ReturnProgramPanel from './ReturnProgramPanel'
 import { regionsForPhrases } from '@/lib/karte/soap-phrases'
 import { adherenceRate, adherenceText } from '@/lib/karte/adherence'
+import { beightonSummary, normalizeBeighton } from '@/lib/karte/beighton'
 import { MEMO_KINDS, memoKindLabel, memoTemplateFor } from '@/lib/karte/memo-kinds'
 import type { QuickMemoKind } from '@/types/patient'
 
@@ -513,8 +514,9 @@ function DeleteRowButton({ label, onDelete }: { label: string; onDelete: () => v
   )
 }
 
-function SOAPNoteCard({ note, onReferral, onDelete }: { note: SOAPNote; onReferral?: () => void; onDelete?: () => void }) {
+function SOAPNoteCard({ note, birthDate, onReferral, onDelete }: { note: SOAPNote; birthDate?: string; onReferral?: () => void; onDelete?: () => void }) {
   const [open, setOpen] = useState(false)
+  const beighton = normalizeBeighton(note.beighton)
   const nrsColor = note.painToday >= 7 ? 'text-red-600' : note.painToday >= 4 ? 'text-yellow-700' : 'text-green-700'
   const adherenceLabel = [
     adherenceText(note.homeExerciseAdherence, true),
@@ -700,6 +702,9 @@ function SOAPNoteCard({ note, onReferral, onDelete }: { note: SOAPNote; onReferr
               {note.squat && <Row label="スクワット" value={note.squat} />}
               {(note.swelling || note.heat) && (
                 <Row label="腫脹・熱感" value={[note.swelling && '腫脹あり', note.heat && '熱感あり'].filter(Boolean).join('　')} />
+              )}
+              {beighton && (
+                <Row label="全身関節弛緩性" value={beightonSummary(beighton, { birthDate, date: note.visitDate })} className="sm:col-span-2" />
               )}
               {note.therapistObservation && <Row label="施術者観察" value={note.therapistObservation} className="sm:col-span-2" />}
             </div>
@@ -1495,6 +1500,7 @@ export default function PatientDetail({ patient }: Props) {
                   <div key={note.id} id={`soap-${note.id}`} className="scroll-mt-24">
                     <SOAPNoteCard
                       note={note}
+                      birthDate={patient.birthDate}
                       onReferral={() => {
                         setSelectedSoap(note)
                         setSelectedIntake(null)

@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
+import { beightonScoreText, normalizeBeighton } from '@/lib/karte/beighton'
+
+/** 全身関節弛緩性（Beighton score）を測った日だけ1行足す（点数と所だけ。ひとことは送らない） */
+function beightonLine(raw: unknown): string {
+  const r = normalizeBeighton(raw)
+  return r ? `  全身関節弛緩性: ${beightonScoreText(r)}\n` : ''
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -36,7 +43,7 @@ ADL困難: ${latestIntake.adlDifficulty?.join('、') || 'なし'}
   施術内容: ${s.treatmentContent || '—'}
   改善点: ${s.improvements || '—'}
   次回目標: ${s.nextGoal || '—'}
-`).join('')
+${beightonLine(s.beighton)}`).join('')
       : 'SOAPカルテなし'
 
     let prompt = ''
