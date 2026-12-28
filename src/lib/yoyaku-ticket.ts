@@ -21,6 +21,13 @@ export const ADMIN_REFRESH_AFTER_MS = 10 * 60 * 60 * 1000
 export const ADMIN_WARN_AFTER_MS = 11 * 60 * 60 * 1000
 /** アプリから離れていた時間がこれ以上なら、戻ってきたときに読み直してよい（短い切り替えでは読み直さない） */
 export const AWAY_LONG_ENOUGH_MS = 5 * 60 * 1000
+/**
+ * 見はりの間隔。2026-12-28 に5分から1分にした：夜のあいだ眠っていた端末が朝に目を覚ますと、
+ * 予約の画面が切れたチケットのまま読みこみを始めて「院内アプリのログインが切れました」「管理者パスワードが正しくありません」
+ * になっていた（12/21〜12/28 の7日で、予約システムの失敗の記録 41回のほとんど。朝6〜9時台・夜中に多い）。
+ * 間隔を短くして、眠っていたこと（次の見はりまでが予定より長く空いた）に早く気づき、すぐ新しいチケットで読み直す
+ */
+export const ADMIN_CHECK_INTERVAL_MS = 60 * 1000
 
 export type AdminFrameAge = 'fresh' | 'stale' | 'expiring' | 'expired'
 
@@ -43,6 +50,16 @@ export function shouldAutoRefresh(input: { age: AdminFrameAge; frameVisible: boo
   if (input.age === 'fresh') return false
   if (!input.frameVisible) return true
   return input.awayMs >= AWAY_LONG_ENOUGH_MS
+}
+
+/**
+ * 端末が眠っていた（タイマーが止まっていた）時間の見積もり。前の見はりから、予定の間隔より長く空いた分。
+ * 眠りから覚めたときも、アプリから離れて戻ってきたときと同じに扱う（見ている画面でも、5分以上なら読み直してよい）。
+ * 画面が隠れているあいだはブラウザが見はりを1分ごと程度に間引くが、それは5分に届かないので読み直しにはならない
+ */
+export function sleptMs(lastCheckAt: number, now: number, intervalMs: number = ADMIN_CHECK_INTERVAL_MS): number {
+  if (!lastCheckAt || now <= lastCheckAt) return 0
+  return Math.max(0, now - lastCheckAt - intervalMs)
 }
 
 /** 見ている最中に出す案内（出さないときは ''） */
