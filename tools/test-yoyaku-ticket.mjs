@@ -6,6 +6,8 @@ import {
   ADMIN_TICKET_TTL_MS,
   ADMIN_WARN_AFTER_MS,
   AWAY_LONG_ENOUGH_MS,
+  ADMIN_CHECK_INTERVAL_MS,
+  sleptMs,
   adminFrameAge,
   adminFrameNotice,
   shouldAutoRefresh,
@@ -68,6 +70,30 @@ test('案内：まもなく切れる・切れた、のときだけ出す', () =>
   assert.match(adminFrameNotice('expiring'), /まもなく切れます/)
   assert.match(adminFrameNotice('expired'), /切れました/)
   assert.match(adminFrameNotice('expired'), /読み直す/)
+})
+
+test('見はりは1分ごと（夜のあいだ眠っていた端末に、朝すぐ気づくため。2026-12-28）', () => {
+  assert.equal(ADMIN_CHECK_INTERVAL_MS, 60 * 1000)
+})
+
+test('眠っていた時間：予定どおりの間隔なら0、長く空いたら空いた分', () => {
+  const M = 60 * 1000
+  assert.equal(sleptMs(0, T0), 0, 'まだ見はっていない')
+  assert.equal(sleptMs(T0, T0), 0)
+  assert.equal(sleptMs(T0, T0 - M), 0, '時計が戻っても負にしない')
+  assert.equal(sleptMs(T0, T0 + M), 0, 'ちょうど1分後')
+  assert.equal(sleptMs(T0, T0 + 2 * M), M, '隠れた画面で1分ぶん間引かれた程度')
+  assert.equal(sleptMs(T0, T0 + 9 * H), 9 * H - M, '夜のあいだ眠っていた')
+})
+
+test('眠りから覚めたら：見ている画面でも、古いチケットなら読み直す。隠れた画面の間引き程度では読み直さない', () => {
+  const M = 60 * 1000
+  const asleep = sleptMs(T0, T0 + 9 * H)
+  for (const age of ['stale', 'expiring', 'expired']) {
+    assert.equal(shouldAutoRefresh({ age, frameVisible: true, awayMs: asleep }), true, age)
+    assert.equal(shouldAutoRefresh({ age, frameVisible: true, awayMs: sleptMs(T0, T0 + 3 * M) }), false, age)
+  }
+  assert.equal(shouldAutoRefresh({ age: 'fresh', frameVisible: true, awayMs: asleep }), false, '新しいチケットなら眠っていても読み直さない')
 })
 
 console.log(`\n${passed} 件すべて通過`)

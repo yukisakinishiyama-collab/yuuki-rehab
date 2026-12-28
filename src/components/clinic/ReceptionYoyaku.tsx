@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils'
 import { RESERVE_URL } from '@/lib/marketing/clinic'
 import { jstToday } from '@/lib/visit-plans'
 import { KARTE_HELLO_ACK, lanePlansMessage, parseLaneRequest } from '@/lib/yoyaku-lane'
-import { adminFrameAge, adminFrameNotice, shouldAutoRefresh, type AdminFrameAge } from '@/lib/yoyaku-ticket'
+import { ADMIN_CHECK_INTERVAL_MS, adminFrameAge, adminFrameNotice, shouldAutoRefresh, sleptMs, type AdminFrameAge } from '@/lib/yoyaku-ticket'
 import {
   frameVisibleMessage, isReservationOrigin,
   LOAD_HISTORY_KEY, loadingText, parseLoadHistory, rememberLoadMs, typicalLoadSeconds,
@@ -175,28 +175,45 @@ export default function ReceptionYoyaku() {
   // 管理チケットの期限の見はり（院内アプリの「予約」と同じ決まり）：
   // - 予約表を見ていないとき（来院予定を見ている・画面が隠れている）・5分以上離れて戻ってきたときは、だまって読み直す
   // - 見ている最中は読み直さず、案内と「読み直す」ボタンを出す（入力の途中で画面が消えないように）
+  // - 端末が眠っていた（夜のあいだ など）ときは、目を覚ましたら離れていたのと同じに読み直す（sleptMs）
   useEffect(() => {
     let hiddenAt = document.hidden ? Date.now() : 0
-    const check = (awayMs: number) => {
-      const next = adminFrameAge(loadedAtRef.current, Date.now())
-      if (shouldAutoRefresh({ age: next, frameVisible: frameShownRef.current && !document.hidden, awayMs })) void fetchAdminUrl().then((d) => applyAdminUrl(d))
-      else setAge(next)
+    let lastCheckAt = Date.now()
+    // 読み直すことにしたら true（切れたチケットの画面には「見えています」を送らない＝古い画面に読みこみを始めさせない）
+    const check = (awayMs: number): boolean => {
+      const now = Date.now()
+      const away = Math.max(awayMs, sleptMs(lastCheckAt, now))
+      lastCheckAt = now
+      const next = adminFrameAge(loadedAtRef.current, now)
+      if (shouldAutoRefresh({ age: next, frameVisible: frameShownRef.current && !document.hidden, awayMs: away })) {
+        void fetchAdminUrl().then((d) => applyAdminUrl(d))
+        return true
+      }
+      setAge(next)
+      return false
     }
     const onVisibility = () => {
-      postFrameVisible()
       if (document.hidden) {
+        postFrameVisible()
         hiddenAt = Date.now()
         return
       }
       const away = hiddenAt ? Date.now() - hiddenAt : 0
       hiddenAt = 0
-      check(away)
+      if (!check(away)) postFrameVisible()
     }
-    const timer = window.setInterval(() => check(0), 5 * 60 * 1000)
+    const onWake = () => {
+      check(0)
+    }
+    const timer = window.setInterval(onWake, ADMIN_CHECK_INTERVAL_MS)
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onWake)
+    window.addEventListener('pageshow', onWake)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onWake)
+      window.removeEventListener('pageshow', onWake)
     }
   }, [applyAdminUrl, postFrameVisible])
 

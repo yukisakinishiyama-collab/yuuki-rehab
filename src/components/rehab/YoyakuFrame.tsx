@@ -26,7 +26,7 @@ import { KARTE_HELLO_ACK, LANE_SYNC_INTERVAL_MS, lanePlansMessage, parseLaneRequ
 import { getYoyakuView, setYoyakuView, subscribeYoyakuView } from '@/lib/yoyaku-view'
 import { getPatients, getVisitPlans, initPatientStore } from '@/lib/patient-store'
 import { matchKartePatients } from '@/lib/karte-link'
-import { adminFrameAge, adminFrameNotice, shouldAutoRefresh, type AdminFrameAge } from '@/lib/yoyaku-ticket'
+import { ADMIN_CHECK_INTERVAL_MS, adminFrameAge, adminFrameNotice, shouldAutoRefresh, sleptMs, type AdminFrameAge } from '@/lib/yoyaku-ticket'
 import {
   frameVisibleMessage, isReservationOrigin,
   LOAD_HISTORY_KEY, PRELOAD_FALLBACK_DELAY_MS, PRELOAD_IDLE_TIMEOUT_MS,
@@ -176,11 +176,16 @@ export default function YoyakuFrame({ visible }: { visible: boolean }) {
   // 管理チケットの期限の見はり：
   // - 「予約」を見ていないとき・アプリから5分以上離れて戻ってきたときは、だまって読み直す
   // - 見ている最中は読み直さず、案内と「読み直す」ボタンを出す（入力の途中で画面が消えないように）
+  // - 端末が眠っていた（夜のあいだ など）ときは、目を覚ましたら離れていたのと同じに読み直す（sleptMs）
   useEffect(() => {
     let hiddenAt = document.hidden ? Date.now() : 0
+    let lastCheckAt = Date.now()
     const check = (awayMs: number) => {
-      const next = adminFrameAge(loadedAtRef.current, Date.now())
-      if (shouldAutoRefresh({ age: next, frameVisible: visibleRef.current && !document.hidden, awayMs })) void fetchAdminUrl().then(applyAdminUrl)
+      const now = Date.now()
+      const away = Math.max(awayMs, sleptMs(lastCheckAt, now))
+      lastCheckAt = now
+      const next = adminFrameAge(loadedAtRef.current, now)
+      if (shouldAutoRefresh({ age: next, frameVisible: visibleRef.current && !document.hidden, awayMs: away })) void fetchAdminUrl().then(applyAdminUrl)
       else setAge(next)
     }
     const onVisibility = () => {
@@ -192,11 +197,16 @@ export default function YoyakuFrame({ visible }: { visible: boolean }) {
       hiddenAt = 0
       check(away)
     }
-    const timer = window.setInterval(() => check(0), 5 * 60 * 1000)
+    const onWake = () => check(0)
+    const timer = window.setInterval(onWake, ADMIN_CHECK_INTERVAL_MS)
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onWake)
+    window.addEventListener('pageshow', onWake)
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onWake)
+      window.removeEventListener('pageshow', onWake)
     }
   }, [applyAdminUrl])
 
